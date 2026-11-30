@@ -79,7 +79,7 @@ export function SessionSidebar({
       </div>
 
       {/* 底部说明 */}
-      <div className="px-4 py-4 text-[11px] leading-relaxed text-ink-faint">{t('chat.footer')}</div>
+      {/* <div className="px-4 py-4 text-[11px] leading-relaxed text-ink-faint">{t('chat.footer')}</div> */}
     </aside>
   );
 }

@@ -2,6 +2,7 @@ import { post, streamSse } from './client';
 import type { GeoLocation, SseEvent } from './types';
 
 type EventHandler = (e: SseEvent) => void;
+export interface ChatImage { name: string; mime: string; data: string }
 
 export function decideToolConfirmation(confirmationId: string, approved: boolean): Promise<{ ok: boolean }> {
   return post('/tool-confirmations/decision', { confirmationId, approved });
@@ -12,10 +13,11 @@ export function chatSSE(
   sessionId: string,
   message: string,
   location: GeoLocation | null,
+  image: ChatImage | null,
   onEvent: EventHandler,
   signal: AbortSignal,
 ): Promise<void> {
-  return streamSse('/chat', { sessionId, message, location }, onEvent, signal);
+  return streamSse('/chat', { sessionId, message, location, image }, onEvent, signal);
 }
 
 /** 重新生成：后端丢弃最后一条回答及其后的记录，用上一条用户消息重跑 */

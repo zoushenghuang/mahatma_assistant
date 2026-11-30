@@ -228,7 +228,7 @@ export function useChatController() {
     [refreshSessions, t],
   );
 
-  const send = async (prefill?: string) => {
+  const send = async (prefill?: string, image?: { name: string; mime: string; data: string }) => {
     const text = (prefill ?? input).trim();
     if (!text || streaming) return;
 
@@ -249,8 +249,8 @@ export function useChatController() {
     // 附带当前位置，供后端查询"当前位置天气"（未授权则为 null，不影响普通对话）
     const location = await getLocation();
     await streamTurn(
-      (prev) => [...prev, { role: 'user', content: text }],
-      (signal) => api.chatSSE(target, text, location, handleEvent, signal),
+      (prev) => [...prev, { role: 'user', content: text, ...(image ? { imageUrl: `data:${image.mime};base64,${image.data}` } : {}) }],
+      (signal) => api.chatSSE(target, text, location, image ?? null, handleEvent, signal),
     );
   };
 

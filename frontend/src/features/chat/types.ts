@@ -2,6 +2,7 @@
 export interface ChatMsg {
   role: 'user' | 'assistant';
   content: string;
+  imageUrl?: string;
   /** 该条助手消息是失败提示（Key 无效 / 网络异常等），用警示样式渲染 */
   failed?: boolean;
   /**

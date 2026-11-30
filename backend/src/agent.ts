@@ -5,7 +5,7 @@ import {
   RunnableWithMessageHistory,
 } from '@langchain/core/runnables';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { AIMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
+import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { createModel } from './llm';
 import { dispatchTool, getLangChainTools, requiresToolConfirmation } from './tools/tools';
 import { waitForToolConfirmation } from './toolConfirmations';
@@ -177,15 +177,15 @@ export async function initAgent(): Promise<void> {
 }
 
 /** 取（或构建）某个用户的 Agent：用自己的 Key 建模型 + 绑定工具 + 记忆包装 */
-async function getAgent(user: UserRow): Promise<AgentBundle> {
+async function getAgent(user: UserRow, vision = false): Promise<AgentBundle> {
   const apiKey = await getUserApiKey(user.id);
-  const cacheKey = `${user.id}:${sha256(apiKey ?? '')}`;
+  const cacheKey = `${user.id}:${sha256(apiKey ?? '')}:${vision ? 'vision' : 'text'}`;
 
   const cached = bundleCache.get(cacheKey);
   if (cached) return cached;
 
   // 关键节点：LangChain —— 用该用户自己的 Key 创建模型
-  const model = createModel(apiKey);
+  const model = createModel(apiKey, vision);
 
   // 关键节点：LangChain —— Function Calling：把工具绑定到模型
   if (!model.bindTools) {
@@ -226,17 +226,19 @@ export async function runChat(
     user: UserRow;
     // 用户当前位置（前端浏览器定位上报），供 getWeather 查询"当前位置"天气
     location?: { latitude: number; longitude: number };
+    image?: { name: string; mime: string; data: string };
   },
 ): Promise<void> {
-  // 用当前登录用户自己的 API Key 构建（或复用）Agent
-  const { withHistory, modelWithTools } = await getAgent(options.user);
-
   console.log(
     `[Agent] 用户 ${options.user.username} · 会话 ${sessionId.slice(0, 8)} 收到消息: ${userText.slice(0, 50)}`,
   );
 
   const history = new MysqlChatHistory(sessionId);
   const signal = options.signal;
+  const priorMessages = await history.getMessages();
+  const hasEarlierImage = priorMessages.some((message) => Array.isArray(message.content) && message.content.some((part: any) => part?.type === 'image_url'));
+  // 图片轮次及之后引用图片上下文的轮次使用支持视觉输入的模型。
+  const { withHistory, modelWithTools } = await getAgent(options.user, Boolean(options.image) || hasEarlierImage);
 
   // 本轮对话的 token 用量：工具循环会多次请求模型，这里把每轮的 usage 累加起来
   const turnUsage: TokenUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
@@ -257,22 +259,37 @@ export async function runChat(
   };
 
   // 先把已有历史读出来，日志里能直接看到"这轮带了多少上下文"（排查记忆问题很有用）
-  const priorMessages = await history.getMessages();
   console.log(
     `[Agent] 会话 ${sessionId.slice(0, 8)} 载入上下文 ${priorMessages.length} 条历史消息` +
       (priorMessages.length > 0 ? `（含 ${priorMessages.filter((m) => m._getType() === 'human').length} 轮提问）` : ''),
   );
 
   // ===== 第一轮：记忆链流式（用户消息 + 首轮 AI 输出由 RunnableWithMessageHistory 自动持久化）=====
-  const first = await streamModelRound(
-    await withHistory.stream({ input: userText }, { configurable: { sessionId }, signal }),
-    emit,
-  );
+  let first;
+  if (options.image) {
+    const imageMessage = new HumanMessage({ content: [
+      { type: 'text', text: userText || '请描述这张图片。' },
+      { type: 'image_url', image_url: { url: `data:${options.image.mime};base64,${options.image.data}` } },
+    ] });
+    await history.addMessage(imageMessage);
+    const context = [new SystemMessage(SYSTEM_PROMPT), ...(buildMemoryAnchor(priorMessages) ? [new SystemMessage(buildMemoryAnchor(priorMessages)!)] : []), ...priorMessages, imageMessage];
+    first = await streamModelRound(await modelWithTools.stream(context, { signal }), emit);
+  } else {
+    first = await streamModelRound(
+      await withHistory.stream({ input: userText }, { configurable: { sessionId }, signal }),
+      emit,
+    );
+  }
   let { toolCalls, text } = first;
   collectUsage(first.usage);
 
+  if (options.image && toolCalls.length > 0) {
+    await history.addMessage(new AIMessage({ content: text, tool_calls: toolCalls.map((t) => ({ id: t.id, name: t.name, args: t.args })) }));
+  }
+
   // 首轮若已直接作答（无工具调用），RunnableWithMessageHistory 已把本轮完整保存，直接结束
   if (toolCalls.length === 0) {
+    if (options.image && text) await history.addMessage(new AIMessage(text));
     console.log(`[Agent] 会话 ${sessionId.slice(0, 8)} 回复完成`);
     emitUsage();
     return;

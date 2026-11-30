@@ -30,7 +30,7 @@ export function isApiKeyRequired(): boolean {
  * 按用户的 Key 创建模型
  * @param apiKey 用户自己的 DeepSeek API Key；MOCK 模式下可为空
  */
-export function createModel(apiKey?: string | null): BaseChatModel {
+export function createModel(apiKey?: string | null, vision = false): BaseChatModel {
   if (MOCK_MODE) {
     return new FakeToolCallingChatModel({
       responses: ['（模拟回复）大圣已为你查得当前位置的实时天气，详情见上方法宝返回。'],
@@ -44,7 +44,8 @@ export function createModel(apiKey?: string | null): BaseChatModel {
 
   return new ChatDeepSeek({
     apiKey: key,
-    model: config.model,
+    model: vision ? 'deepseek-flash' : config.model,
+    ...(vision ? { configuration: { baseURL: `${config.deepseekBaseUrl.replace(/\/$/, '')}/beta` } } : {}),
     temperature: 0.1,
   });
 }

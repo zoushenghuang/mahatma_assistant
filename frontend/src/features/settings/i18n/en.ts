@@ -88,6 +88,7 @@ export const en: Record<TKey, string> = {
   'chat.toolFailed': '{name} (failed)',
   'chat.thinking': 'Dasheng is calculating…',
   'chat.inputPlaceholder': 'Tell Dasheng what you need…',
+  'chat.uploadFile': 'Upload a file',
   'chat.stop': 'Stop generating',
   'chat.send': 'Send',
   'chat.footer': 'Function Calling + MCP · persistent memory (MySQL, isolated per account)',

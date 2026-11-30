@@ -11,6 +11,7 @@ export interface Session {
 export interface DisplayMessage {
   role: 'user' | 'assistant';
   content: string;
+  imageUrl?: string;
 }
 
 export interface User {

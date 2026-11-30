@@ -65,6 +65,7 @@ export function MessageList({
           ) : (
             <div key={i} className="group flex animate-fade-up flex-col items-end gap-1">
               <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-bubble-user px-4 py-2.5 text-sm leading-relaxed text-accentInk shadow-glow-gold-sm">
+                {m.imageUrl && <img src={m.imageUrl} alt="随消息发送的图片" className="mb-2 max-h-72 max-w-full rounded-xl object-contain" />}
                 {m.content}
               </div>
               {!streaming && (

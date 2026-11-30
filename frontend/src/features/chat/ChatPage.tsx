@@ -133,8 +133,9 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
           input={chat.input}
           streaming={chat.streaming}
           onChange={chat.setInput}
-          onSend={() => chat.send()}
+          onSend={(image) => chat.send(undefined, image)}
           onStop={chat.stop}
+          onUploaded={() => setDocCount((count) => count + 1)}
         />
       </section>
 

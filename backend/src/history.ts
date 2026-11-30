@@ -33,16 +33,36 @@ import { deleteMessagesBySession, getMessagesBySession, insertMessage, type Mess
 export interface DisplayMessage {
   role: 'user' | 'assistant';
   content: string;
+  imageUrl?: string;
 }
 
 export async function getDisplayMessages(sessionId: string): Promise<DisplayMessage[]> {
   const rows = await getMessagesBySession(sessionId);
   return rows
     .filter((m) => (m.role === 'human' || m.role === 'ai') && m.content)
-    .map((m) => ({
-      role: m.role === 'human' ? ('user' as const) : ('assistant' as const),
-      content: m.content as string,
-    }));
+    .map((m) => {
+      const raw = m.content as string;
+      const parts = parseParts(raw);
+      const image = m.role === 'human' ? parts?.find((part: any) => part?.type === 'image_url')?.image_url : undefined;
+      return {
+        role: m.role === 'human' ? ('user' as const) : ('assistant' as const),
+        content: textContent(raw),
+        ...(typeof image === 'string' ? { imageUrl: image } : typeof image?.url === 'string' ? { imageUrl: image.url } : {}),
+      };
+    });
+}
+
+function parseParts(content: string): any[] | undefined {
+  try { const parsed = JSON.parse(content); return Array.isArray(parsed) ? parsed : undefined; }
+  catch { return undefined; }
+}
+
+function textContent(content: string): string {
+  try {
+    const parts = JSON.parse(content);
+    if (Array.isArray(parts)) return parts.filter((part) => part?.type === 'text').map((part) => part.text).join('\n');
+  } catch { /* ordinary text message */ }
+  return content;
 }
 
 export class MysqlChatHistory extends BaseListChatMessageHistory {
@@ -90,7 +110,13 @@ function rowToMessage(row: MessageRow): BaseMessage {
       return new ToolMessage({ content: row.content ?? '', tool_call_id: row.toolCallId ?? '' });
     case 'human':
     default:
-      return new HumanMessage(row.content ?? '');
+      {
+        const raw = row.content ?? '';
+        try {
+          const parsed = JSON.parse(raw);
+          return new HumanMessage({ content: Array.isArray(parsed) ? parsed : raw });
+        } catch { return new HumanMessage(raw); }
+      }
   }
 }
 

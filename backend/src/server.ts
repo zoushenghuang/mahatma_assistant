@@ -435,7 +435,7 @@ function parseLocation(body: any): { latitude: number; longitude: number } | und
 }
 
 async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, user: UserRow) {
-  const body = await readJson(req).catch(() => ({}));
+  const body = await readJson(req, 12 * 1024 * 1024).catch(() => ({}));
   const sessionId: string = body?.sessionId ?? '';
   const message: string = body?.message ?? '';
 
@@ -455,7 +455,12 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, u
     return;
   }
 
-  await streamChat(req, res, user, sessionId, message.trim(), parseLocation(body));
+  const image = typeof body?.image?.data === 'string' ? body.image : undefined;
+  if (image && (!/^image\/(jpeg|png|gif|webp)$/.test(String(image.mime)) || image.data.length > 11 * 1024 * 1024)) {
+    fail('图片格式仅支持 JPEG、PNG、GIF、WebP，且文件需小于 8MB');
+    return;
+  }
+  await streamChat(req, res, user, sessionId, message.trim(), parseLocation(body), image);
 }
 
 /**
@@ -469,6 +474,7 @@ async function streamChat(
   sessionId: string,
   message: string,
   location?: { latitude: number; longitude: number },
+  image?: { name: string; mime: string; data: string },
 ) {
   const runId = randomUUID();
   let stepIndex = 0;
@@ -504,7 +510,7 @@ async function streamChat(
     const beforeCount = (await getDisplayMessages(sessionId)).length;
 
     // 关键节点：LangChain —— 进入带记忆的 Agent 流式对话
-    await runChat(sessionId, message, emit, { signal: controller.signal, user, location });
+    await runChat(sessionId, message, emit, { signal: controller.signal, user, location, image });
 
     // 新会话的首条消息 → 用消息内容生成标题（列表页可读性）
     if (beforeCount === 0) {

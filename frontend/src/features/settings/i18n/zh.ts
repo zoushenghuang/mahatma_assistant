@@ -90,6 +90,7 @@ export const zh = {
   'chat.toolFailed': '{name}（出错）',
   'chat.thinking': '大圣正在掐指推算…',
   'chat.inputPlaceholder': '禀报大圣，有何事相求…',
+  'chat.uploadFile': '上传文件',
   'chat.stop': '停止生成',
   'chat.send': '发送',
   'chat.footer': 'Function Calling + MCP · 会话上下文记忆（MySQL 持久化 · 按账号隔离）',
