@@ -1,7 +1,11 @@
 import { ChatPromptTemplate, MessagesPlaceholder } from '@langchain/core/prompts';
-import { RunnableSequence, RunnableWithMessageHistory } from '@langchain/core/runnables';
+import {
+  RunnableLambda,
+  RunnableSequence,
+  RunnableWithMessageHistory,
+} from '@langchain/core/runnables';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { AIMessage, ToolMessage } from '@langchain/core/messages';
+import { AIMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { createModel } from './llm';
 import { dispatchTool, getLangChainTools } from './tools/tools';
 import { MysqlChatHistory } from './history';
@@ -16,6 +20,9 @@ import type { AgentEvent, TokenUsage } from './types';
  * - RunnableWithMessageHistory
  *   —— 官方记忆组件：按 session_id 从 MySQL 还原上下文；
  *      每次运行结束自动把【用户消息 + AI 回答】持久化
+ * - injectContext（记忆锚点）
+ *   —— 在 prompt 前把历史里用户提过的问题提炼成一段 system 提示，
+ *      防止长回答稀释早期目标（如"我在减肥"），保证隔多轮仍能接上话题
  * - model.bindTools(tools)
  *   —— 官方 Function Calling：模型自主决定是否/如何调用工具
  * - .stream()
@@ -62,6 +69,16 @@ const SYSTEM_PROMPT = `你是"大圣助手"，一个神通广大的**通用智�
   也**绝不能说"不知道""不在我的能力范围""这不属于我的法宝"**，直接凭知识回答
 - 工具结果要如实转述，不要编造
 - 确实超出能力时（例如需要实时信息但工具取不到），才简要说明局限并给出可行的替代建议
+
+对话连续性（重要，优先级高于"简洁"）：
+- 你能看到本会话此前**所有轮次**的内容，这就是你的记忆，绝不能当成"第一次对话"来回答
+- 用户说"这个 / 那个 / 它 / 那…呢"时，指的一定是上文出现过的事物，直接顺着回答，不要反问"你指的是什么"
+- 用户在早前轮次说过的目标 / 偏好 / 限制（例如"我在减肥""给老人买手机"）在后续所有回答中**继续生效**，
+  哪怕中间隔了好几个不相干的问题：当前问题与它相关时，**必须优先按它作答**
+  （例：先问"怎么减肥"，两轮后问"晚上吃什么" → 直接给低油低糖、控热量的晚餐方案，
+  而不是罗列一堆与减肥无关的通用选项；也不要把话题理解成"上一条"而丢掉更早的那条）
+- 相隔多轮的话题同样要能接回来；回答时可以用"你前面提到…"自然地带出，但不要大段复述历史
+- 不确定用户指的是哪条历史时，按"与当前问题最相关、且与用户长期目标一致"的那条理解
 - 语气可带一点仙侠风格但不过度，简洁友好`;
 
 // 单轮工具循环的最大迭代次数（防止模型陷入无限工具调用）
@@ -94,6 +111,59 @@ const prompt = ChatPromptTemplate.fromMessages([
   ['human', '{input}'],
 ]);
 
+/** 「上下文锚点」里最多回顾几条历史提问（太长反而稀释重点） */
+const MAX_CONTEXT_QUESTIONS = 8;
+
+/**
+ * 构建「上下文锚点」：把本会话中用户此前问过的问题按时间顺序提炼成一段
+ * system 提示，插在历史消息之前。
+ *
+ * 为什么光有 RunnableWithMessageHistory 还不够：
+ * 完整历史确实会传给模型，但助手的历史回答往往很长（一次几百上千字），
+ * 早期的一句"我在减肥"会被大量正文稀释。模型于是容易只顺着**最近一句话**
+ * 回答——典型的翻车场景：先问减肥、再问手机、最后问晚饭，回答就只围绕"手机"
+ * 或泛泛列菜单，丢掉了两轮之前的减肥目标。
+ * 这里再给模型一个显式、紧凑的记忆锚点，保证隔多轮的目标依然参与推理。
+ *
+ * @param excludeCurrent true 时忽略最后一条用户消息（工具循环中当前问题已入历史）
+ */
+function buildMemoryAnchor(history: BaseMessage[], excludeCurrent = false): string | null {
+  const humans = history.filter((m) => m._getType() === 'human');
+  const list = excludeCurrent ? humans.slice(0, -1) : humans;
+
+  const questions = list
+    .map((m) => (typeof m.content === 'string' ? m.content : ''))
+    .map((q) => q.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .map((q) => (q.length > 80 ? `${q.slice(0, 80)}…` : q))
+    .slice(-MAX_CONTEXT_QUESTIONS);
+
+  if (questions.length === 0) return null;
+
+  return [
+    '【本会话上下文·内部记忆】用户在本会话中此前依次问过：',
+    ...questions.map((q, i) => `${i + 1}. ${q}`),
+    '',
+    '回答当前问题时，请把上面这些内容当作**已经发生过的对话**：',
+    '- 用户此前说过但本轮没有重复的目标 / 偏好 / 限制（如"我在减肥"、"给老人买手机"）继续生效；',
+    '- 当前问题与其中某条相关时（如先问减肥、隔两轮后问晚饭吃什么），优先按那条背景作答，',
+    '  给出具体的、贴合该目标的建议，而不是罗列与它无关的通用选项；',
+    '- 这段提示只供你内部参考：不要复述清单，也不要提及"内部记忆 / 内部提示"。',
+  ].join('\n');
+}
+
+/**
+ * 关键节点：LangChain —— 上下文注入
+ * 在 prompt 之前把「用户输入 + 历史」改写为「用户输入 + [记忆锚点, ...历史]」，
+ * 这样模型每次都能看到完整历史 + 一份聚焦的记忆提要。
+ */
+const injectContext = RunnableLambda.from((input: Record<string, any>) => {
+  const history = Array.isArray(input?.chat_history) ? (input.chat_history as BaseMessage[]) : [];
+  const anchor = buildMemoryAnchor(history);
+  if (!anchor) return input;
+  return { ...input, chat_history: [new SystemMessage(anchor), ...history] };
+});
+
 /**
  * 初始化 Agent（必须在 MCP 连接完成后调用，
  * 因为工具清单包含 MCP 自动发现的远程工具）
@@ -123,8 +193,9 @@ async function getAgent(user: UserRow): Promise<AgentBundle> {
   // 工具需要「当前用户」上下文（如知识库按 user_id 隔离检索）
   const modelWithTools = model.bindTools(getLangChainTools({ userId: user.id }));
 
-  // 关键节点：LangChain —— 记忆链：prompt → 绑定了工具的模型
-  const chain = RunnableSequence.from([prompt, modelWithTools]);
+  // 关键节点：LangChain —— 记忆链：上下文注入 → prompt → 绑定了工具的模型
+  // 注意顺序：先注入「记忆锚点」，再渲染 prompt（历史作为 chat_history 一起进提示词）
+  const chain = RunnableSequence.from([injectContext as any, prompt, modelWithTools]);
 
   // 关键节点：LangChain —— 记忆包装：getMessageHistory 工厂按 sessionId 返回 MySQL 记忆
   const withHistory = new RunnableWithMessageHistory({
@@ -184,6 +255,13 @@ export async function runChat(
     emit({ type: 'usage', usage: { ...turnUsage } });
   };
 
+  // 先把已有历史读出来，日志里能直接看到"这轮带了多少上下文"（排查记忆问题很有用）
+  const priorMessages = await history.getMessages();
+  console.log(
+    `[Agent] 会话 ${sessionId.slice(0, 8)} 载入上下文 ${priorMessages.length} 条历史消息` +
+      (priorMessages.length > 0 ? `（含 ${priorMessages.filter((m) => m._getType() === 'human').length} 轮提问）` : ''),
+  );
+
   // ===== 第一轮：记忆链流式（用户消息 + 首轮 AI 输出由 RunnableWithMessageHistory 自动持久化）=====
   const first = await streamModelRound(
     await withHistory.stream({ input: userText }, { configurable: { sessionId }, signal }),
@@ -234,8 +312,16 @@ export async function runChat(
     }
 
     // 关键节点：LangChain —— 携带工具结果继续推理（从 MySQL 读回完整上下文）
+    // 注意：这里直接调模型、绕过了 prompt，必须手动补回系统提示词 + 记忆锚点，
+    // 否则带工具的那一轮会「丢掉人设和上下文指令」，回答质量明显下滑。
     const messages = await history.getMessages();
-    const next = await streamModelRound(await modelWithTools.stream(messages, { signal }), emit);
+    const anchor = buildMemoryAnchor(messages, true);
+    const contextMessages: BaseMessage[] = [new SystemMessage(SYSTEM_PROMPT)];
+    if (anchor) contextMessages.push(new SystemMessage(anchor));
+    const next = await streamModelRound(
+      await modelWithTools.stream([...contextMessages, ...messages], { signal }),
+      emit,
+    );
     collectUsage(next.usage);
     toolCalls = next.toolCalls;
     text = next.text;
