@@ -1,7 +1,11 @@
-import { streamSse } from './client';
+import { post, streamSse } from './client';
 import type { GeoLocation, SseEvent } from './types';
 
 type EventHandler = (e: SseEvent) => void;
+
+export function decideToolConfirmation(confirmationId: string, approved: boolean): Promise<{ ok: boolean }> {
+  return post('/tool-confirmations/decision', { confirmationId, approved });
+}
 
 /** 流式对话（POST + SSE） */
 export function chatSSE(

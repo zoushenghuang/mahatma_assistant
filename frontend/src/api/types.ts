@@ -102,9 +102,12 @@ export interface TokenUsage {
 
 /** 后端通过 SSE 推送的事件 */
 export type SseEvent =
+  | { type: 'run_start'; runId: string }
   | { type: 'content'; text: string }
   | { type: 'tool_start'; name: string }
   | { type: 'tool_end'; name: string; result: string }
+  | { type: 'tool_confirmation'; confirmationId: string; name: string; args: Record<string, unknown> }
+  | { type: 'tool_confirmation'; confirmationId: string; name: string; args: Record<string, unknown> }
   | { type: 'usage'; usage: TokenUsage }
   | { type: 'done' }
   // message 已是面向用户的友好文案；fatal 为 false 时仅工具失败（对话继续）

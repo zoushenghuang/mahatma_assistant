@@ -7,7 +7,8 @@ import {
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { AIMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { createModel } from './llm';
-import { dispatchTool, getLangChainTools } from './tools/tools';
+import { dispatchTool, getLangChainTools, requiresToolConfirmation } from './tools/tools';
+import { waitForToolConfirmation } from './toolConfirmations';
 import { MysqlChatHistory } from './history';
 import { getUserApiKey, type UserRow } from './db';
 import { sha256 } from './crypto';
@@ -295,6 +296,12 @@ export async function runChat(
 
       let result: string;
       try {
+        if (requiresToolConfirmation(tc.name)) {
+          const approved = await waitForToolConfirmation(options.user.id, signal, (confirmationId) => {
+            emit({ type: 'tool_confirmation', confirmationId, name: tc.name, args: tc.args });
+          });
+          if (!approved) throw new Error('用户拒绝、连接中断或等待确认超时，工具未执行');
+        }
         result = await dispatchTool(tc.name, JSON.stringify(tc.args), {
           userId: options.user.id,
           sessionId,

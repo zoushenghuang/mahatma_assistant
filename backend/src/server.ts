@@ -44,6 +44,9 @@ import {
 import { getDisplayMessages } from './history';
 import { friendlyErrorMessage } from './errors';
 import type { AgentEvent } from './types';
+import { decideToolConfirmation } from './toolConfirmations';
+import { randomUUID } from 'node:crypto';
+import { getAgentRunSteps, insertAgentRunStep } from './db';
 
 /**
  * HTTP 服务（Node 原生 http，不引入框架）
@@ -168,8 +171,21 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     return;
   }
 
+  if (req.method === 'POST' && url.pathname === '/api/tool-confirmations/decision') {
+    const body = await readJson(req).catch(() => ({}));
+    const ok = decideToolConfirmation(String(body?.confirmationId ?? ''), user!.id, body?.approved === true);
+    sendJson(res, ok ? 200 : 404, { ok });
+    return;
+  }
+
   if (req.method === 'GET' && url.pathname === '/api/auth/me') {
     sendJson(res, 200, { user });
+    return;
+  }
+
+  const runStepsMatch = url.pathname.match(/^\/api\/runs\/([\w-]+)\/steps$/);
+  if (req.method === 'GET' && runStepsMatch) {
+    sendJson(res, 200, await getAgentRunSteps(runStepsMatch[1], user!.id));
     return;
   }
 
@@ -454,6 +470,9 @@ async function streamChat(
   message: string,
   location?: { latitude: number; longitude: number },
 ) {
+  const runId = randomUUID();
+  let stepIndex = 0;
+  let stepWrites = Promise.resolve();
   // SSE 响应头（关键节点：SSE —— 告诉浏览器这是事件流，不要缓冲）
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -467,10 +486,20 @@ async function streamChat(
 
   const emit = (data: AgentEvent) => {
     if (res.destroyed) return;
-    res.write(`data: ${JSON.stringify(data)}\n\n`);
+    const status = data.type === 'error' ? 'failed' : data.type === 'done' ? 'completed' :
+      data.type === 'tool_confirmation' ? 'waiting_confirmation' :
+      data.type === 'tool_start' ? 'started' : data.type === 'tool_end' ? 'completed' : 'running';
+    const name = 'name' in data ? data.name : undefined;
+    if (data.type !== 'content') {
+      stepWrites = stepWrites.then(() => insertAgentRunStep({
+        runId, userId: user.id, sessionId, stepIndex: stepIndex++, type: data.type, name, status, details: data,
+      })).catch((err) => console.error('[Run] 步骤记录失败:', err?.message ?? err));
+    }
+    res.write(`data: ${JSON.stringify({ ...data, runId })}\n\n`);
   };
 
   try {
+    emit({ type: 'run_start', runId });
     // 对话前消息数（0 = 新会话：首条消息用于生成会话标题）
     const beforeCount = (await getDisplayMessages(sessionId)).length;
 
@@ -484,6 +513,7 @@ async function streamChat(
     await touchSession(sessionId);
 
     if (!res.destroyed) emit({ type: 'done' });
+    await stepWrites;
   } catch (err: any) {
     if (controller.signal.aborted) {
       console.log('[Server] 客户端已断开，中止请求');
@@ -493,6 +523,13 @@ async function streamChat(
       if (!res.destroyed) emit({ type: 'error', message: friendlyErrorMessage(err), fatal: true });
     }
   } finally {
+    if (controller.signal.aborted) {
+      stepWrites = stepWrites.then(() => insertAgentRunStep({
+        runId, userId: user.id, sessionId, stepIndex: stepIndex++, type: 'run_cancelled', status: 'cancelled',
+        details: { reason: 'client_disconnected_or_cancelled' },
+      })).catch((err) => console.error('[Run] 取消状态记录失败:', err?.message ?? err));
+    }
+    await stepWrites;
     res.end();
   }
 }

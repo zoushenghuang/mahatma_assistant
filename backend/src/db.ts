@@ -101,6 +101,22 @@ const DDL_MESSAGES = `
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 `;
 
+const DDL_AGENT_RUN_STEPS = `
+  CREATE TABLE IF NOT EXISTS agent_run_steps (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    run_id VARCHAR(36) NOT NULL,
+    user_id VARCHAR(36) NOT NULL,
+    session_id VARCHAR(36) NOT NULL,
+    step_index INT NOT NULL,
+    type VARCHAR(32) NOT NULL,
+    name VARCHAR(255) NULL,
+    status VARCHAR(24) NOT NULL,
+    details LONGTEXT NULL,
+    created_at BIGINT NOT NULL,
+    PRIMARY KEY (id), KEY idx_run_steps (run_id, step_index), KEY idx_run_user (user_id, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+`;
+
 // 知识库文档表：用户上传的原始文件元数据（RAG 的「文档」层）
 const DDL_DOCUMENTS = `
   CREATE TABLE IF NOT EXISTS documents (
@@ -172,6 +188,7 @@ export async function initDb(): Promise<void> {
   await pool.query(DDL_RESETS);
   await pool.query(DDL_SESSIONS);
   await pool.query(DDL_MESSAGES);
+  await pool.query(DDL_AGENT_RUN_STEPS);
   await pool.query(DDL_DOCUMENTS);
   await pool.query(DDL_DOC_CHUNKS);
 
@@ -632,6 +649,27 @@ export async function insertMessage(row: Omit<MessageRow, 'id' | 'createdAt'>): 
       Date.now(),
     ],
   );
+}
+
+/** Persist one observable step from an Agent run (tool arguments/results are stored for audit). */
+export async function insertAgentRunStep(input: {
+  runId: string; userId: string; sessionId: string; stepIndex: number;
+  type: string; name?: string; status: string; details?: unknown;
+}): Promise<void> {
+  await pool.query(
+    `INSERT INTO agent_run_steps (run_id,user_id,session_id,step_index,type,name,status,details,created_at)
+     VALUES (?,?,?,?,?,?,?,?,?)`,
+    [input.runId,input.userId,input.sessionId,input.stepIndex,input.type,input.name ?? null,input.status,
+      input.details === undefined ? null : JSON.stringify(input.details),Date.now()],
+  );
+}
+
+/** Fetch run steps only for the owning user. */
+export async function getAgentRunSteps(runId: string, userId: string): Promise<Record<string, unknown>[]> {
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT run_id AS runId,session_id AS sessionId,step_index AS stepIndex,type,name,status,details,created_at AS createdAt
+     FROM agent_run_steps WHERE run_id=? AND user_id=? ORDER BY step_index ASC`, [runId,userId]);
+  return rows.map((row) => ({ ...row, details: row.details ? JSON.parse(row.details) : null }));
 }
 
 /** 按会话读取全部消息（按写入顺序） */

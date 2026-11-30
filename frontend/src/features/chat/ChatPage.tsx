@@ -109,6 +109,18 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
               onToggle={() => chat.setToolOpen((v) => !v)}
             />
 
+            {chat.toolConfirmation && (
+              <div className="rounded-2xl border border-gold/50 bg-night-900 p-4">
+                <div className="text-sm font-semibold text-gold">此 MCP 工具需要你的确认</div>
+                <div className="mt-2 font-mono text-xs text-ink">{chat.toolConfirmation.name}</div>
+                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-night-800 p-3 text-xs text-ink-faint">{JSON.stringify(chat.toolConfirmation.args, null, 2)}</pre>
+                <div className="mt-3 flex gap-2">
+                  <button className="rounded-lg bg-gold px-3 py-2 text-xs font-semibold text-night-950" onClick={() => chat.decideTool(true)}>允许执行</button>
+                  <button className="rounded-lg border border-night-600 px-3 py-2 text-xs text-ink" onClick={() => chat.decideTool(false)}>拒绝</button>
+                </div>
+              </div>
+            )}
+
             <TokenUsageBadge usage={chat.turnUsage} />
 
             {chat.streaming && chat.lastIsUser && <TypingIndicator />}

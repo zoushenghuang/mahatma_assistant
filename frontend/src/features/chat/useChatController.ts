@@ -27,6 +27,7 @@ export function useChatController() {
   const [toolLog, setToolLog] = useState<ToolLogItem[]>([]);
   const [toolOpen, setToolOpen] = useState(true);
   const [turnUsage, setTurnUsage] = useState<TokenUsage | null>(null);
+  const [toolConfirmation, setToolConfirmation] = useState<Extract<SseEvent, { type: 'tool_confirmation' }> | null>(null);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editText, setEditText] = useState('');
 
@@ -143,6 +144,8 @@ export function useChatController() {
         });
       } else if (e.type === 'tool_start') {
         setToolLog((prev) => [...prev, { name: e.name }]);
+      } else if (e.type === 'tool_confirmation') {
+        setToolConfirmation(e);
       } else if (e.type === 'tool_end') {
         setToolLog((prev) => {
           const next = [...prev];
@@ -298,6 +301,17 @@ export function useChatController() {
     });
   };
 
+  const decideTool = async (approved: boolean) => {
+    if (!toolConfirmation) return;
+    const current = toolConfirmation;
+    setToolConfirmation(null);
+    try {
+      await api.decideToolConfirmation(current.confirmationId, approved);
+    } catch (err) {
+      console.error('提交工具确认失败:', err);
+    }
+  };
+
   const lastIsUser = messages[messages.length - 1]?.role === 'user';
 
   return {
@@ -318,6 +332,8 @@ export function useChatController() {
     toolOpen,
     setToolOpen,
     turnUsage,
+    toolConfirmation,
+    decideTool,
     editingIndex,
     editText,
     setEditText,

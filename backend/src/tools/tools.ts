@@ -26,6 +26,16 @@ export function getAllTools(): OpenAITool[] {
   return [...localTools, ...knowledgeTools, ...mcp.tools];
 }
 
+/** All externally supplied MCP tools require explicit user consent before dispatch. */
+export function requiresToolConfirmation(name: string): boolean {
+  return mcp.tools.some((tool) => tool.function.name === name);
+}
+
+export type ToolPermission = 'read' | 'confirm';
+export function getToolPermission(name: string): ToolPermission {
+  return requiresToolConfirmation(name) ? 'confirm' : 'read';
+}
+
 /**
  * 关键节点：LangChain —— 把 OpenAI 格式工具清单转换为 LangChain DynamicStructuredTool。
  *
@@ -40,10 +50,11 @@ export function getLangChainTools(ctx?: ToolContext): DynamicStructuredTool[] {
 }
 
 function toLangChainTool(t: OpenAITool, ctx?: ToolContext): DynamicStructuredTool {
+  const schema = schemaToZod(t.function.parameters);
   return new DynamicStructuredTool({
     name: t.function.name,
     description: `${t.function.description}\n\n参数结构：${JSON.stringify(t.function.parameters)}`,
-    schema: z.object({}).passthrough(),
+    schema,
     func: async (args) => {
       // 实际执行由 agent.ts 显式调用 dispatchTool（带完整上下文）；
       // 这里的 func 仅在 LangChain 自行执行时兜底，缺少上下文则明确报错。
@@ -52,6 +63,28 @@ function toLangChainTool(t: OpenAITool, ctx?: ToolContext): DynamicStructuredToo
       return dispatchTool(t.function.name, JSON.stringify(args ?? {}), ctx);
     },
   });
+}
+
+/** Convert the JSON Schema subset used by local tools and MCP into a validating Zod object. */
+function schemaToZod(jsonSchema: Record<string, any>) {
+  const properties = jsonSchema.properties ?? {};
+  const required = new Set<string>(jsonSchema.required ?? []);
+  const shape: Record<string, z.ZodTypeAny> = {};
+  for (const [key, spec] of Object.entries<any>(properties)) {
+    let value: z.ZodTypeAny;
+    switch (spec?.type) {
+      case 'string': value = z.string(); break;
+      case 'number': value = z.number(); break;
+      case 'integer': value = z.number().int(); break;
+      case 'boolean': value = z.boolean(); break;
+      case 'array': value = z.array(z.unknown()); break;
+      case 'object': value = z.record(z.unknown()); break;
+      default: value = z.unknown();
+    }
+    if (typeof spec?.description === 'string') value = value.describe(spec.description);
+    shape[key] = required.has(key) ? value : value.optional();
+  }
+  return z.object(shape).strict();
 }
 
 /**
