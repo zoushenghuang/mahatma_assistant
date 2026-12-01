@@ -13,7 +13,7 @@ import { toServerIndex, type ChatMsg, type ToolLogItem } from './types';
  * 集中管理：会话列表 / 当前会话 / 消息流 / SSE 事件 / 工具日志 / 编辑态 / 定位。
  * 展示层（ChatPage 与 components/*）只负责渲染，不再散落业务逻辑。
  */
-export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot = '') {
+export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot = '', allowWorkspaceWrites = false) {
   const { t } = useSettings();
 
   // ===== 会话 =====
@@ -283,7 +283,7 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
     const location = await getLocation();
     await streamTurn(
       (prev) => [...prev, { role: 'user', content: text, ...(image ? { imageUrl: `data:${image.mime};base64,${image.data}` } : {}) }],
-      (signal) => api.chatSSE(target, text, location, image ?? null, attachments, workspaceRoot ?? null, handleEvent, signal),
+      (signal) => api.chatSSE(target, text, location, image ?? null, attachments, workspaceRoot ?? null, allowWorkspaceWrites, handleEvent, signal),
     );
   };
 
@@ -302,7 +302,7 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
     const location = await getLocation();
     await streamTurn(
       (prev) => prev.slice(0, lastUser + 1),
-      (signal) => api.regenerateSSE(sid, location, mode === 'agent' ? workspaceRoot : null, handleEvent, signal),
+      (signal) => api.regenerateSSE(sid, location, mode === 'agent' ? workspaceRoot : null, allowWorkspaceWrites, handleEvent, signal),
     );
   };
 
@@ -317,7 +317,7 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
     const location = await getLocation();
     await streamTurn(
       (prev) => [...prev.slice(0, frontIndex), { role: 'user', content: text }],
-      (signal) => api.editMessageSSE(sid, serverIndex, text, location, mode === 'agent' ? workspaceRoot : null, handleEvent, signal),
+      (signal) => api.editMessageSSE(sid, serverIndex, text, location, mode === 'agent' ? workspaceRoot : null, allowWorkspaceWrites, handleEvent, signal),
     );
   };
 

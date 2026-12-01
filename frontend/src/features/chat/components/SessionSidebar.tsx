@@ -5,7 +5,7 @@ import { useSettings } from '@/features/settings/SettingsProvider';
 export type WorkspaceView = 'chat' | 'agent' | 'knowledge';
 
 export function SessionSidebar({
-  sessions, activeSessionId, onSelect, onCreate, onDelete, view, width, projectName, onChooseProject, choosingProject,
+  sessions, activeSessionId, onSelect, onCreate, onDelete, view, width, projectName, onChooseProject, choosingProject, allowWorkspaceWrites, onAllowWorkspaceWritesChange,
 }: {
   sessions: Session[];
   activeSessionId: string | null;
@@ -17,6 +17,8 @@ export function SessionSidebar({
   projectName: string;
   onChooseProject: () => void;
   choosingProject: boolean;
+  allowWorkspaceWrites: boolean;
+  onAllowWorkspaceWritesChange: (allowed: boolean) => void;
 }) {
   const { t } = useSettings();
   const title = view === 'chat' ? t('chat.history') : view === 'agent' ? 'Agent 任务' : '知识库';
@@ -44,6 +46,13 @@ export function SessionSidebar({
               <BoltIcon className="h-4 w-4 shrink-0" />
               <span className="min-w-0 flex-1 truncate">{choosingProject ? '正在选择…' : projectName || '选择项目文件夹'}</span>
             </button>
+            <label className={`mt-2 flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2.5 transition ${allowWorkspaceWrites ? 'border-gold/40 bg-gold/10' : 'border-night-700/70 bg-night-900/30'}`}>
+              <input type="checkbox" className="mt-0.5 accent-amber-500" checked={allowWorkspaceWrites} disabled={!projectName} onChange={(event) => onAllowWorkspaceWritesChange(event.target.checked)} />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium text-ink">允许完全访问</span>
+                <span className="mt-1 block text-[10px] leading-relaxed text-ink-faint">{allowWorkspaceWrites ? '此项目的文件修改和命令将不再逐次确认。' : '默认每次修改文件或运行命令前询问你。'}</span>
+              </span>
+            </label>
           </div>}
           <div className="mt-5 flex min-h-0 flex-1 flex-col px-2.5">
             <p className="px-2 pb-2 text-[10px] font-medium uppercase tracking-widest text-ink-faint">{title}</p>

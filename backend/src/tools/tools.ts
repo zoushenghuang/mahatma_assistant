@@ -29,13 +29,15 @@ export function getAllTools(ctx?: ToolContext): OpenAITool[] {
 }
 
 /** All externally supplied MCP tools require explicit user consent before dispatch. */
-export function requiresToolConfirmation(name: string): boolean {
-  return mcp.tools.some((tool) => tool.function.name === name);
+export function requiresToolConfirmation(name: string, allowWorkspaceWrites = false): boolean {
+  if (mcp.tools.some((tool) => tool.function.name === name)) return true;
+  if (name === 'project_write_file' || name === 'project_run_command') return !allowWorkspaceWrites;
+  return false;
 }
 
 export type ToolPermission = 'read' | 'confirm';
-export function getToolPermission(name: string): ToolPermission {
-  return requiresToolConfirmation(name) ? 'confirm' : 'read';
+export function getToolPermission(name: string, allowWorkspaceWrites = false): ToolPermission {
+  return requiresToolConfirmation(name, allowWorkspaceWrites) ? 'confirm' : 'read';
 }
 
 /**

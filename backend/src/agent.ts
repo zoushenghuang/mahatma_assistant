@@ -231,6 +231,7 @@ export async function runChat(
     location?: { latitude: number; longitude: number };
     image?: { name: string; mime: string; data: string };
     workspaceRoot?: string;
+    allowWorkspaceWrites?: boolean;
   },
 ): Promise<void> {
   console.log(
@@ -317,7 +318,7 @@ export async function runChat(
 
       let result: string;
       try {
-        if (requiresToolConfirmation(tc.name)) {
+        if (requiresToolConfirmation(tc.name, options.allowWorkspaceWrites === true)) {
           const approved = await waitForToolConfirmation(options.user.id, signal, (confirmationId) => {
             emit({ type: 'tool_confirmation', confirmationId, name: tc.name, args: tc.args });
           });

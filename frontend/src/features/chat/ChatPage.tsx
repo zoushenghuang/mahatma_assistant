@@ -25,7 +25,11 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
   const [view, setView] = useState<WorkspaceView>('chat');
   const [sessionMode, setSessionMode] = useState<'chat' | 'agent'>('chat');
   const [workspaceRoot, setWorkspaceRoot] = useState(() => localStorage.getItem('dasheng_workspace_root') ?? '');
-  const chat = useChatController(sessionMode, workspaceRoot);
+  const [allowWorkspaceWrites, setAllowWorkspaceWrites] = useState(() => {
+    const root = localStorage.getItem('dasheng_workspace_root') ?? '';
+    return root ? localStorage.getItem(`dasheng_full_access:${root}`) === 'true' : false;
+  });
+  const chat = useChatController(sessionMode, workspaceRoot, allowWorkspaceWrites);
 
   // 我的 API Key 状态 + 知识库文档数（入口角标）
   const [keyStatus, setKeyStatus] = useState<ApiKeyStatus | null>(null);
@@ -51,7 +55,11 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
     setChoosingWorkspace(true);
     try {
       const selected = await window.desktop?.chooseProjectDirectory();
-      if (selected) { setWorkspaceRoot(selected); localStorage.setItem('dasheng_workspace_root', selected); }
+      if (selected) {
+        setWorkspaceRoot(selected);
+        localStorage.setItem('dasheng_workspace_root', selected);
+        setAllowWorkspaceWrites(localStorage.getItem(`dasheng_full_access:${selected}`) === 'true');
+      }
     } catch (error) { toast.error((error as Error).message || '选择文件夹失败'); }
     finally { setChoosingWorkspace(false); }
   };
@@ -97,6 +105,11 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
         projectName={workspaceName}
         onChooseProject={chooseWorkspace}
         choosingProject={choosingWorkspace}
+        allowWorkspaceWrites={allowWorkspaceWrites}
+        onAllowWorkspaceWritesChange={(allowed) => {
+          setAllowWorkspaceWrites(allowed);
+          if (workspaceRoot) localStorage.setItem(`dasheng_full_access:${workspaceRoot}`, String(allowed));
+        }}
       />
       <div
         role="separator"
@@ -177,7 +190,9 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
 
             {chat.toolConfirmation && (
               <div className="rounded-2xl border border-gold/50 bg-night-900 p-4">
-                <div className="text-sm font-semibold text-gold">此 MCP 工具需要你的确认</div>
+                <div className="text-sm font-semibold text-gold">
+                  {chat.toolConfirmation.name === 'project_write_file' ? 'Agent 请求修改项目文件，需要你的确认' : chat.toolConfirmation.name === 'project_run_command' ? 'Agent 请求运行项目命令，需要你的确认' : '此 MCP 工具需要你的确认'}
+                </div>
                 <div className="mt-2 font-mono text-xs text-ink">{chat.toolConfirmation.name}</div>
                 <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-night-800 p-3 text-xs text-ink-faint">{JSON.stringify(chat.toolConfirmation.args, null, 2)}</pre>
                 <div className="mt-3 flex gap-2">

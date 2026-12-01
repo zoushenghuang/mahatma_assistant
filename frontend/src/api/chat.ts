@@ -17,10 +17,11 @@ export function chatSSE(
   image: ChatImage | null,
   attachments: ChatAttachment[],
   workspaceRoot: string | null,
+  allowWorkspaceWrites: boolean,
   onEvent: EventHandler,
   signal: AbortSignal,
 ): Promise<void> {
-  return streamSse('/chat', { sessionId, message, location, image, attachments, workspaceRoot }, onEvent, signal);
+  return streamSse('/chat', { sessionId, message, location, image, attachments, workspaceRoot, allowWorkspaceWrites }, onEvent, signal);
 }
 
 /** 重新生成：后端丢弃最后一条回答及其后的记录，用上一条用户消息重跑 */
@@ -28,10 +29,11 @@ export function regenerateSSE(
   sessionId: string,
   location: GeoLocation | null,
   workspaceRoot: string | null,
+  allowWorkspaceWrites: boolean,
   onEvent: EventHandler,
   signal: AbortSignal,
 ): Promise<void> {
-  return streamSse(`/sessions/${sessionId}/regenerate`, { location, workspaceRoot }, onEvent, signal);
+  return streamSse(`/sessions/${sessionId}/regenerate`, { location, workspaceRoot, allowWorkspaceWrites }, onEvent, signal);
 }
 
 /** 编辑重发：把第 displayIndex 条用户消息改成新内容，并丢弃其后所有消息重跑 */
@@ -41,12 +43,13 @@ export function editMessageSSE(
   message: string,
   location: GeoLocation | null,
   workspaceRoot: string | null,
+  allowWorkspaceWrites: boolean,
   onEvent: EventHandler,
   signal: AbortSignal,
 ): Promise<void> {
   return streamSse(
     `/sessions/${sessionId}/edit`,
-    { displayIndex, message, location, workspaceRoot },
+    { displayIndex, message, location, workspaceRoot, allowWorkspaceWrites },
     onEvent,
     signal,
   );

@@ -283,7 +283,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     }
     // 截断该用户消息及其之后的所有消息（含回答与工具消息），再用原文重跑
     const removed = await truncateFromDisplayIndex(sessionId, lastUserIndex);
-    await streamChat(req, res, user!, sessionId, removed!.content, parseLocation(body), undefined, workspaceRoot);
+    await streamChat(req, res, user!, sessionId, removed!.content, parseLocation(body), undefined, workspaceRoot, body?.allowWorkspaceWrites === true);
     return;
   }
 
@@ -319,7 +319,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return;
     }
     await truncateFromDisplayIndex(sessionId, displayIndex);
-    await streamChat(req, res, user!, sessionId, message, parseLocation(body), undefined, workspaceRoot);
+    await streamChat(req, res, user!, sessionId, message, parseLocation(body), undefined, workspaceRoot, body?.allowWorkspaceWrites === true);
     return;
   }
 
@@ -513,7 +513,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, u
       return;
     }
   }
-  await streamChat(req, res, user, sessionId, taskMessage, parseLocation(body), image, workspaceRoot);
+  await streamChat(req, res, user, sessionId, taskMessage, parseLocation(body), image, workspaceRoot, body?.allowWorkspaceWrites === true);
 }
 
 /**
@@ -529,6 +529,7 @@ async function streamChat(
   location?: { latitude: number; longitude: number },
   image?: { name: string; mime: string; data: string },
   workspaceRoot?: string,
+  allowWorkspaceWrites = false,
 ) {
   const runId = randomUUID();
   let stepIndex = 0;
@@ -564,7 +565,7 @@ async function streamChat(
     const beforeCount = (await getDisplayMessages(sessionId)).length;
 
     // 关键节点：LangChain —— 进入带记忆的 Agent 流式对话
-    await runChat(sessionId, message, emit, { signal: controller.signal, user, location, image, workspaceRoot });
+    await runChat(sessionId, message, emit, { signal: controller.signal, user, location, image, workspaceRoot, allowWorkspaceWrites });
 
     // 新会话的首条消息 → 用消息内容生成标题（列表页可读性）
     if (beforeCount === 0) {
