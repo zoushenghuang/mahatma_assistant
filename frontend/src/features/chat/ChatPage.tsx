@@ -81,8 +81,8 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
         )}
 
         {/* 消息区 */}
-        <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-3xl space-y-5 px-4 py-6">
+        <main className="relative flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-4xl space-y-8 px-4 py-8 sm:px-6">
             {chat.messages.length === 0 && !chat.streaming && <WelcomePanel onPick={chat.send} />}
 
             <MessageList

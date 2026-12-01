@@ -63,9 +63,9 @@ export function MessageList({
               </div>
             </div>
           ) : (
-            <div key={i} className="group flex animate-fade-up flex-col items-end gap-1">
-              <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-bubble-user px-4 py-2.5 text-sm leading-relaxed text-accentInk shadow-glow-gold-sm">
-                {m.imageUrl && <img src={m.imageUrl} alt="随消息发送的图片" className="mb-2 max-h-72 max-w-full rounded-xl object-contain" />}
+            <div key={i} className="group flex animate-fade-up flex-col items-end gap-1.5">
+              <div className="max-w-[85%] whitespace-pre-wrap rounded-3xl rounded-br-lg border border-gold/20 bg-gold/10 px-5 py-3.5 text-sm leading-7 text-ink shadow-sm sm:max-w-[72%]">
+                {m.imageUrl && <img src={m.imageUrl} alt="随消息发送的图片" className="mb-3 max-h-80 max-w-full rounded-2xl object-contain" />}
                 {m.content}
               </div>
               {!streaming && (
@@ -94,16 +94,16 @@ export function MessageList({
             </div>
           )
         ) : (
-          <div key={i} className="group flex animate-fade-up items-start gap-3">
-            <div className="mt-0.5 shrink-0 rounded-xl border border-night-600 bg-night-800 p-1.5">
-              <StaffLogo className="h-6 w-6" />
+            <div key={i} className="group flex animate-fade-up items-start gap-3 sm:gap-4">
+            <div className="mt-1 shrink-0 rounded-xl bg-gold/10 p-1.5">
+              <StaffLogo className="h-5 w-5" />
             </div>
-            <div className="flex min-w-0 max-w-[85%] flex-col items-start gap-1">
+            <div className="flex min-w-0 max-w-full flex-1 flex-col items-start gap-1">
               <div
                 className={`w-full min-w-0 rounded-2xl rounded-tl-sm border px-4 py-2.5 ${
                   m.failed
                     ? 'border-cinnabar/40 bg-cinnabar/10 text-sm leading-relaxed text-cinnabar-400'
-                    : 'border-night-600 bg-night-800/80 text-ink'
+                    : 'border-transparent bg-transparent px-1 py-1 text-ink'
                 }`}
               >
                 {m.failed ? (

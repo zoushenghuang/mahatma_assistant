@@ -70,7 +70,7 @@ export function ChatHeader({
   ];
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-night-700/60 bg-night-900/40 px-4 backdrop-blur">
+    <header className="flex h-16 shrink-0 items-center justify-between border-b border-night-700/50 bg-night-900/45 px-4 backdrop-blur-xl sm:px-6">
       <div className="flex items-center gap-3">
         {/* 移动端：会话列表抽屉入口 */}
         <button
