@@ -60,9 +60,13 @@ function parseParts(content: string): any[] | undefined {
 function textContent(content: string): string {
   try {
     const parts = JSON.parse(content);
-    if (Array.isArray(parts)) return parts.filter((part) => part?.type === 'text').map((part) => part.text).join('\n');
+    if (Array.isArray(parts)) return hideAgentAttachmentContext(parts.filter((part) => part?.type === 'text').map((part) => part.text).join('\n'));
   } catch { /* ordinary text message */ }
-  return content;
+  return hideAgentAttachmentContext(content);
+}
+
+function hideAgentAttachmentContext(content: string): string {
+  return content.split('\n\n[Agent附件内容开始]')[0];
 }
 
 export class MysqlChatHistory extends BaseListChatMessageHistory {

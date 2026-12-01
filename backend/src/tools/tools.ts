@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { localExecutors, localTools } from './localTools';
 import { knowledgeExecutors, knowledgeTools } from './knowledgeTool';
 import { mcp } from './mcpTools';
+import { workspaceExecutors, workspaceTools } from './workspaceTools';
 import type { OpenAITool, ToolContext } from '../types';
 
 /**
@@ -19,11 +20,12 @@ import type { OpenAITool, ToolContext } from '../types';
 const executors: Record<string, (args: any, ctx: ToolContext) => unknown> = {
   ...localExecutors,
   ...knowledgeExecutors,
+  ...workspaceExecutors,
 };
 
 // 关键节点：Function Calling —— 工具合并（本地 + 知识库 + MCP 远程）
-export function getAllTools(): OpenAITool[] {
-  return [...localTools, ...knowledgeTools, ...mcp.tools];
+export function getAllTools(ctx?: ToolContext): OpenAITool[] {
+  return [...localTools, ...knowledgeTools, ...(ctx?.workspaceRoot ? workspaceTools : []), ...mcp.tools];
 }
 
 /** All externally supplied MCP tools require explicit user consent before dispatch. */
@@ -46,7 +48,7 @@ export function getToolPermission(name: string): ToolPermission {
  * 结构化对象传参（比 DynamicTool 的字符串传参可靠得多）。
  */
 export function getLangChainTools(ctx?: ToolContext): DynamicStructuredTool[] {
-  return getAllTools().map((t) => toLangChainTool(t, ctx));
+  return getAllTools(ctx).map((t) => toLangChainTool(t, ctx));
 }
 
 function toLangChainTool(t: OpenAITool, ctx?: ToolContext): DynamicStructuredTool {

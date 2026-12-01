@@ -4,6 +4,7 @@ export interface Session {
   id: string;
   userId: string;
   title: string;
+  mode: 'chat' | 'agent';
   createdAt: number;
   updatedAt: number;
 }
@@ -103,9 +104,9 @@ export interface TokenUsage {
 
 /** 后端通过 SSE 推送的事件 */
 export type SseEvent =
-  | { type: 'run_start'; runId: string }
+  | { type: 'run_start'; runId: string; agentMode?: boolean }
   | { type: 'content'; text: string }
-  | { type: 'tool_start'; name: string }
+  | { type: 'tool_start'; name: string; args?: Record<string, unknown> }
   | { type: 'tool_end'; name: string; result: string }
   | { type: 'tool_confirmation'; confirmationId: string; name: string; args: Record<string, unknown> }
   | { type: 'tool_confirmation'; confirmationId: string; name: string; args: Record<string, unknown> }

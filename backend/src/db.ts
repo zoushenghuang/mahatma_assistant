@@ -38,6 +38,7 @@ const DDL_SESSIONS = `
     id         VARCHAR(36)  NOT NULL,
     user_id    VARCHAR(36)  NOT NULL,
     title      VARCHAR(255) NOT NULL DEFAULT '新对话',
+    mode       VARCHAR(16)  NOT NULL DEFAULT 'chat',
     created_at BIGINT       NOT NULL,
     updated_at BIGINT       NOT NULL,
     PRIMARY KEY (id),
@@ -194,6 +195,9 @@ export async function initDb(): Promise<void> {
 
   // 老库升级：sessions 早期版本没有 user_id，补列 + 回填到演示账号
   await migrateSessionsOwner();
+  if (!(await hasColumn('sessions', 'mode'))) {
+    await pool.query(`ALTER TABLE sessions ADD COLUMN mode VARCHAR(16) NOT NULL DEFAULT 'chat' AFTER title`);
+  }
   // 用户自填 API Key 的列
   if (!(await hasColumn('users', 'api_key'))) {
     await pool.query(`ALTER TABLE users ADD COLUMN api_key TEXT NULL AFTER password_hash`);
@@ -311,6 +315,7 @@ export interface SessionRow {
   id: string;
   userId: string;
   title: string;
+  mode: 'chat' | 'agent';
   createdAt: number;
   updatedAt: number;
 }
@@ -348,6 +353,7 @@ type SessionDbRow = RowDataPacket & {
   id: string;
   user_id: string;
   title: string;
+  mode: 'chat' | 'agent';
   created_at: number;
   updated_at: number;
 };
@@ -402,27 +408,28 @@ type MessageDbRow = RowDataPacket & {
 // ============ 会话 CRUD ============
 
 /** 新建会话（归属指定用户） */
-export async function createSession(userId: string, title = '新对话'): Promise<SessionRow> {
+export async function createSession(userId: string, title = '新对话', mode: 'chat' | 'agent' = 'chat'): Promise<SessionRow> {
   const now = Date.now();
   const id = randomUUID();
   await pool.query(
-    `INSERT INTO sessions (id, user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-    [id, userId, title, now, now],
+    `INSERT INTO sessions (id, user_id, title, mode, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+    [id, userId, title, mode, now, now],
   );
-  return { id, userId, title, createdAt: now, updatedAt: now };
+  return { id, userId, title, mode, createdAt: now, updatedAt: now };
 }
 
 /** 某用户的会话列表（按最近活跃排序，数据按用户隔离） */
-export async function listSessions(userId: string): Promise<SessionRow[]> {
+export async function listSessions(userId: string, mode: 'chat' | 'agent' = 'chat'): Promise<SessionRow[]> {
   const [rows] = await pool.query<SessionDbRow[]>(
-    `SELECT id, user_id, title, created_at, updated_at FROM sessions
-     WHERE user_id = ? ORDER BY updated_at DESC`,
-    [userId],
+    `SELECT id, user_id, title, mode, created_at, updated_at FROM sessions
+     WHERE user_id = ? AND mode = ? ORDER BY updated_at DESC`,
+    [userId, mode],
   );
   return rows.map((r) => ({
     id: r.id,
     userId: r.user_id,
     title: r.title,
+    mode: r.mode,
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
   }));
@@ -431,7 +438,7 @@ export async function listSessions(userId: string): Promise<SessionRow[]> {
 /** 按 id 查会话（传 userId 时校验归属） */
 export async function getSession(id: string, userId?: string): Promise<SessionRow | undefined> {
   const [rows] = await pool.query<SessionDbRow[]>(
-    `SELECT id, user_id, title, created_at, updated_at FROM sessions
+    `SELECT id, user_id, title, mode, created_at, updated_at FROM sessions
      WHERE id = ? ${userId ? 'AND user_id = ?' : ''}`,
     userId ? [id, userId] : [id],
   );
@@ -441,6 +448,7 @@ export async function getSession(id: string, userId?: string): Promise<SessionRo
     id: r.id,
     userId: r.user_id,
     title: r.title,
+    mode: r.mode,
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
   };

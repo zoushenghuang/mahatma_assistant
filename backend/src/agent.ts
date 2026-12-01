@@ -53,8 +53,11 @@ const SYSTEM_PROMPT = `你是"大圣助手"，一个神通广大的**通用智�
    - 本地法宝：getWeather（查询指定城市或**用户当前位置**的实时天气、多天预报与穿衣建议）
    - 知识库法宝：searchKnowledge（在用户本人上传的文档资料中检索相关片段）
    - MCP 法宝：通过 MCP 协议自动接入的第三方工具（如 echo、add 等）
+   - 当出现 project_list_files / project_read_file / project_write_file / project_run_command 时，说明用户已切换到工程 Agent 模式。
+     此时先检查项目结构和相关代码，再按任务修改文件，必要时运行针对性命令验证；只报告实际执行过的修改和验证结果。
 
 使用规则：
+- 工程 Agent 模式中（存在 project_* 工具），任务完成时必须明确总结「已完成 / 未完成」，列出修改文件、运行过的验证命令及结果；未执行验证时明确说明。
 - 先判断：只有问题确实需要**实时/外部数据**或**只有工具才能办到的事**
   （如查天气、需要 MCP 提供的能力）时才调用工具，拿到真实结果后再回答
 - 用户询问天气但**没有指明城市**时（如"今天天气怎么样""明天冷不冷""要不要带伞"），
@@ -177,9 +180,9 @@ export async function initAgent(): Promise<void> {
 }
 
 /** 取（或构建）某个用户的 Agent：用自己的 Key 建模型 + 绑定工具 + 记忆包装 */
-async function getAgent(user: UserRow, vision = false): Promise<AgentBundle> {
+async function getAgent(user: UserRow, vision = false, workspaceRoot?: string): Promise<AgentBundle> {
   const apiKey = await getUserApiKey(user.id);
-  const cacheKey = `${user.id}:${sha256(apiKey ?? '')}:${vision ? 'vision' : 'text'}`;
+  const cacheKey = `${user.id}:${sha256(apiKey ?? '')}:${vision ? 'vision' : 'text'}:${workspaceRoot ?? ''}`;
 
   const cached = bundleCache.get(cacheKey);
   if (cached) return cached;
@@ -192,7 +195,7 @@ async function getAgent(user: UserRow, vision = false): Promise<AgentBundle> {
     throw new Error('当前模型不支持工具绑定（bindTools）');
   }
   // 工具需要「当前用户」上下文（如知识库按 user_id 隔离检索）
-  const modelWithTools = model.bindTools(getLangChainTools({ userId: user.id }));
+  const modelWithTools = model.bindTools(getLangChainTools({ userId: user.id, workspaceRoot }));
 
   // 关键节点：LangChain —— 记忆链：上下文注入 → prompt → 绑定了工具的模型
   // 注意顺序：先注入「记忆锚点」，再渲染 prompt（历史作为 chat_history 一起进提示词）
@@ -227,6 +230,7 @@ export async function runChat(
     // 用户当前位置（前端浏览器定位上报），供 getWeather 查询"当前位置"天气
     location?: { latitude: number; longitude: number };
     image?: { name: string; mime: string; data: string };
+    workspaceRoot?: string;
   },
 ): Promise<void> {
   console.log(
@@ -238,7 +242,7 @@ export async function runChat(
   const priorMessages = await history.getMessages();
   const hasEarlierImage = priorMessages.some((message) => Array.isArray(message.content) && message.content.some((part: any) => part?.type === 'image_url'));
   // 图片轮次及之后引用图片上下文的轮次使用支持视觉输入的模型。
-  const { withHistory, modelWithTools } = await getAgent(options.user, Boolean(options.image) || hasEarlierImage);
+  const { withHistory, modelWithTools } = await getAgent(options.user, Boolean(options.image) || hasEarlierImage, options.workspaceRoot);
 
   // 本轮对话的 token 用量：工具循环会多次请求模型，这里把每轮的 usage 累加起来
   const turnUsage: TokenUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
@@ -309,7 +313,7 @@ export async function runChat(
     //   这里只需补 ToolMessage 与之配对）
     for (const tc of toolCalls) {
       console.log(`[Agent] 调用工具: ${tc.name}，入参: ${JSON.stringify(tc.args)}`);
-      emit({ type: 'tool_start', name: tc.name });
+      emit({ type: 'tool_start', name: tc.name, args: tc.args });
 
       let result: string;
       try {
@@ -323,6 +327,7 @@ export async function runChat(
           userId: options.user.id,
           sessionId,
           location: options.location,
+          workspaceRoot: options.workspaceRoot,
         });
         console.log(`[Agent] 工具 ${tc.name} 执行完成: ${result.slice(0, 120)}`);
         emit({ type: 'tool_end', name: tc.name, result });

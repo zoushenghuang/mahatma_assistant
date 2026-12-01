@@ -1,0 +1,9 @@
+{
+  "name": "mahatma-assistant",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:desktop": "npm --prefix frontend run dev:desktop",
+    "dev:web": "npm --prefix frontend run dev:web"
+  }
+}

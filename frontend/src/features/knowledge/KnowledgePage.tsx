@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type KnowledgeDoc } from '@/api';
 import {
   BookIcon,
-  CloseIcon,
   EyeIcon,
   FileIcon,
   RefreshIcon,
@@ -12,14 +11,13 @@ import {
   UploadIcon,
 } from '@/components/icons';
 import { Button } from '@/components/ui/Button';
-import { Modal } from '@/components/ui/Modal';
 import DocumentViewer from '@/features/knowledge/DocumentViewer';
 import { useSettings } from '@/features/settings/SettingsProvider';
 import { formatSize } from '@/shared/lib/format';
 import { readAsBase64 } from './utils';
 
 /**
- * 「我的知识库」弹窗（RAG 数据源管理）
+ * 「我的知识库」独立页面（RAG 数据源管理）
  *
  * 上传流程：前端把文件读成 base64 → POST /api/documents →
  * 后端保存原文件、解析文本并切分为若干片段（chunk）入 MySQL；
@@ -31,13 +29,7 @@ import { readAsBase64 } from './utils';
 /** 单文件大小上限（与后端 FILE_MAX_BYTES 保持一致） */
 const MAX_MB = 8;
 
-export default function KnowledgeDialog({
-  onClose,
-  onCountChange,
-}: {
-  onClose: () => void;
-  onCountChange?: (count: number) => void;
-}) {
+export default function KnowledgePage({ onCountChange }: { onCountChange?: (count: number) => void }) {
   const { t } = useSettings();
   const [docs, setDocs] = useState<KnowledgeDoc[]>([]);
   const [loading, setLoading] = useState(true);
@@ -179,15 +171,8 @@ export default function KnowledgeDialog({
   };
 
   return (
-    <>
-      <Modal
-        onClose={onClose}
-        ariaLabel={t('knowledge.title')}
-        width={576}
-        panelClassName="flex max-h-[85vh] w-full flex-col rounded-2xl border border-night-600 bg-night-800 p-6 shadow-panel"
-        closeOnEscape={!busy && !viewing}
-        closeOnBackdrop={!busy}
-      >
+    <section className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-night-900/30 px-4 py-5 sm:px-8 sm:py-7">
+      <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col rounded-2xl border border-night-700/70 bg-night-900/60 p-5 shadow-panel sm:p-7">
         {/* 头部 */}
         <div className="mb-5 flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -216,14 +201,6 @@ export default function KnowledgeDialog({
                 {reindexing ? t('knowledge.reindexing') : t('knowledge.reindex')}
               </span>
             </Button>
-            <Button
-              variant="text"
-              size="small"
-              icon={<CloseIcon />}
-              aria-label={t('knowledge.close')}
-              disabled={busy}
-              onClick={onClose}
-            />
           </div>
         </div>
 
@@ -401,12 +378,12 @@ export default function KnowledgeDialog({
         <p className="mt-4 border-t border-night-700/60 pt-3 text-[11px] leading-relaxed text-ink-faint">
           {t('knowledge.usage')}
         </p>
-      </Modal>
+      </div>
 
-      {/* 文档阅读器（覆盖在知识库弹窗之上） */}
+      {/* 文档详情阅读器 */}
       {viewing && (
         <DocumentViewer doc={viewing} onClose={() => setViewing(null)} onDeleted={removeLocally} />
       )}
-    </>
+    </section>
   );
 }

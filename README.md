@@ -12,7 +12,7 @@
 - **重新生成 / 编辑重发**：对回答可重新生成，对提问可就地编辑后重发；后端会丢弃该消息之后的记录再重跑，保证上下文不被污染
 - **真实天气 + 定位**：内置本地工具 `getWeather`，可直接查询**用户当前位置**（如「长沙岳麓区」）或指定城市的实时天气、多天预报与穿衣建议；位置由浏览器 `geolocation` 上报，天气数据源支持高德（配置 `AMAP_KEY`）或 Open-Meteo（免 Key 自动兜底），工具调用过程在界面上以卡片展示
 - **MCP 集成**：启动时通过 stdio 拉起 `server-everything` 子进程，自动发现第三方工具并转成 OpenAI 工具格式，与本地工具一起交给模型
-- **向量知识库（混合检索）**：上传 `txt / md / json / csv / pdf / docx` 等文档，解析切分后同步生成 embedding 存入 MySQL；对话时通过 `searchKnowledge` 工具做**向量余弦召回 + 关键词召回 + RRF 融合**，文档与检索结果严格按用户隔离。支持 `hash / openai / ollama` 三种向量后端，切换模型后可在知识库弹窗一键重建索引
+- **向量知识库（混合检索）**：上传 `txt / md / json / csv / pdf / docx` 等文档，解析切分后同步生成 embedding 存入 MySQL；对话时通过 `searchKnowledge` 工具做**向量余弦召回 + 关键词召回 + RRF 融合**，文档与检索结果严格按用户隔离。支持 `hash / openai / ollama` 三种向量后端，可在知识库页面重建索引
 - **文档在线预览**：上传后点开任意文档即可查看——「全文」支持关键字高亮与上下跳转，「切片」可查看 RAG 实际入库的片段，「原文件」对 PDF / 图片内联渲染并支持下载；原始文件落盘保存，删除文档时一并清理
 - **用量可视**：每轮对话结束展示本次消耗的 token（含工具循环多轮请求的累加值，悬停可看输入/输出明细）
 - **Mock 模式**：设置 `MOCK_LLM=1` 无需真实 Key 即可跑通全链路
@@ -88,6 +88,18 @@ frontend/
 - 文案只改 `features/settings/i18n/zh.ts`，`en.ts` 有类型约束，漏翻会直接报错。
 
 ## 快速开始
+
+### 桌面版 / 网页版开发
+
+在项目根目录运行以下命令：
+
+```bash
+npm install --prefix frontend
+npm run dev:desktop # Electron 桌面窗口 + 本地后端 + Vite
+npm run dev:web     # 仅启动网页前端；后端需另行启动
+```
+
+桌面版提供 Chat、Agent、知识库三个工作区，Agent 使用系统文件夹选择器访问项目目录；Web 版提供 Chat 和知识库工作区。两个版本均可拖动左侧分栏调整宽度，知识库以主页面展示。
 
 ### 1. 前置条件
 
@@ -177,7 +189,7 @@ cd frontend && npm run build      # 类型检查 + 生产构建（已做 vendor 
 - 真正语义检索二选一：
   - **OpenAI 兼容接口**（推荐 SiliconFlow）：`EMBEDDING_PROVIDER=openai`、`EMBEDDING_BASE_URL=https://api.siliconflow.cn/v1`、`EMBEDDING_MODEL=BAAI/bge-m3`、`EMBEDDING_API_KEY=...`
   - **本地 Ollama**：`ollama pull bge-m3`，然后 `EMBEDDING_PROVIDER=ollama`、`EMBEDDING_BASE_URL=http://127.0.0.1:11434`、`EMBEDDING_MODEL=bge-m3`
-- 切换 embedding 模型后，旧向量维度/模型不兼容：打开知识库弹窗点击「重建索引」即可全量重算。
+- 切换 embedding 模型后，旧向量维度/模型不兼容：打开知识库页面点击「重建索引」即可全量重算。
 - Embedding 服务不可用时，上传仍会成功，文档自动降级为关键词检索；知识库列表会标记「关键词」。
 
 ## 演进路线（通用能力）

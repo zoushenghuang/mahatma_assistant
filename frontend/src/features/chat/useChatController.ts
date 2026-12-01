@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type Session, type SseEvent, type TokenUsage } from '@/api';
+import type { ChatAttachment } from '@/api/chat';
 import { useSettings } from '@/features/settings/SettingsProvider';
 import { useAutoScroll } from '@/shared/hooks/useAutoScroll';
 import { useGeolocation } from '@/shared/hooks/useGeolocation';
@@ -12,7 +13,7 @@ import { toServerIndex, type ChatMsg, type ToolLogItem } from './types';
  * 集中管理：会话列表 / 当前会话 / 消息流 / SSE 事件 / 工具日志 / 编辑态 / 定位。
  * 展示层（ChatPage 与 components/*）只负责渲染，不再散落业务逻辑。
  */
-export function useChatController() {
+export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot = '') {
   const { t } = useSettings();
 
   // ===== 会话 =====
@@ -28,10 +29,14 @@ export function useChatController() {
   const [toolOpen, setToolOpen] = useState(true);
   const [turnUsage, setTurnUsage] = useState<TokenUsage | null>(null);
   const [toolConfirmation, setToolConfirmation] = useState<Extract<SseEvent, { type: 'tool_confirmation' }> | null>(null);
+  const [agentStatus, setAgentStatus] = useState<'running' | 'completed' | 'failed' | null>(null);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editText, setEditText] = useState('');
 
   const abortRef = useRef<AbortController | null>(null);
+  const modeRef = useRef(mode);
+  const openRequestRef = useRef(0);
+  modeRef.current = mode;
   const bottomRef = useRef<HTMLDivElement>(null);
   const getLocation = useGeolocation();
 
@@ -44,15 +49,18 @@ export function useChatController() {
   /** 刷新会话列表（新建/删除/对话后调用） */
   const refreshSessions = useCallback(async () => {
     try {
-      setSessions(await api.listSessions());
+      const list = await api.listSessions(mode);
+      if (modeRef.current === mode) setSessions(list);
     } catch (err) {
       console.error('加载会话列表失败:', err);
     }
-  }, []);
+  }, [mode]);
 
   /** 进入某个会话（加载历史） */
   const openSession = useCallback(async (id: string) => {
     abortRef.current?.abort();
+    const requestId = ++openRequestRef.current;
+    const requestedMode = modeRef.current;
     setActiveSessionId(id);
     setToolLog([]);
     setTurnUsage(null);
@@ -60,9 +68,9 @@ export function useChatController() {
     setStreaming(false);
     try {
       const history = await api.getMessages(id);
-      setMessages(history as ChatMsg[]);
+      if (openRequestRef.current === requestId && modeRef.current === requestedMode) setMessages(history as ChatMsg[]);
     } catch {
-      setMessages([]);
+      if (openRequestRef.current === requestId && modeRef.current === requestedMode) setMessages([]);
     }
     setSessionDrawerOpen(false);
   }, []);
@@ -77,14 +85,14 @@ export function useChatController() {
     setStreaming(false);
     setInput('');
     try {
-      const s = await api.createSession();
+      const s = await api.createSession(mode);
       setActiveSessionId(s.id);
       setSessions((prev) => [s, ...prev]);
     } catch (err) {
       console.error('新建会话失败:', err);
     }
     setSessionDrawerOpen(false);
-  }, []);
+  }, [mode]);
 
   /** 删除会话（删除当前会话时自动切换） */
   const removeSession = useCallback(
@@ -115,21 +123,43 @@ export function useChatController() {
 
   // 进入页面：加载会话列表，非空则自动进入最近会话
   useEffect(() => {
+    abortRef.current?.abort();
+    const requestedMode = mode;
+    let cancelled = false;
+    openRequestRef.current += 1;
+    setActiveSessionId(null);
     (async () => {
       try {
-        const list = await api.listSessions();
+        setSessions([]);
+        setMessages([]);
+        setActiveSessionId(null);
+        setInput('');
+        setToolLog([]);
+        setToolConfirmation(null);
+        setAgentStatus(null);
+        setTurnUsage(null);
+        setEditingIndex(null);
+        setEditText('');
+        setStreaming(false);
+        const list = await api.listSessions(mode);
+        if (cancelled || modeRef.current !== requestedMode) return;
         setSessions(list);
         if (list.length > 0) openSession(list[0].id);
       } catch (err) {
         console.error('初始化失败:', err);
       }
     })();
-  }, [openSession]);
+    return () => { cancelled = true; };
+  }, [openSession, mode]);
 
   /** 处理一轮 SSE 事件（发送 / 重新生成 / 编辑重发共用） */
   const handleEvent = useCallback(
     (e: SseEvent) => {
-      if (e.type === 'content') {
+      if (e.type === 'run_start') {
+        setAgentStatus(e.agentMode ? 'running' : null);
+      } else if (e.type === 'done') {
+        setAgentStatus((status) => status === 'running' ? 'completed' : status);
+      } else if (e.type === 'content') {
         // 更新函数必须是纯函数（StrictMode 下会被调用两次），
         // 所以不能改旧对象，要新建「最后一条消息」再替换
         setMessages((prev) => {
@@ -143,14 +173,14 @@ export function useChatController() {
           return next;
         });
       } else if (e.type === 'tool_start') {
-        setToolLog((prev) => [...prev, { name: e.name }]);
+        setToolLog((prev) => [...prev, { name: e.name, args: e.args, status: 'running' }]);
       } else if (e.type === 'tool_confirmation') {
         setToolConfirmation(e);
       } else if (e.type === 'tool_end') {
         setToolLog((prev) => {
           const next = [...prev];
           const last = next[next.length - 1];
-          if (last) next[next.length - 1] = { ...last, result: e.result };
+          if (last) next[next.length - 1] = { ...last, result: e.result, status: 'completed' };
           return next;
         });
       } else if (e.type === 'usage') {
@@ -162,12 +192,13 @@ export function useChatController() {
           setToolLog((prev) => {
             const next = [...prev];
             const last = next[next.length - 1];
-            if (last) next[next.length - 1] = { ...last, error: e.message };
+            if (last) next[next.length - 1] = { ...last, error: e.message, status: 'failed' };
             else next.push({ name: t('chat.toolName'), error: e.message });
             return next;
           });
           return;
         }
+        setAgentStatus((status) => status === 'running' ? 'failed' : status);
         // 整轮对话失败（如 API Key 无效）：作为一条助手消息展示友好文案
         setMessages((prev) => {
           const next = [...prev];
@@ -203,6 +234,7 @@ export function useChatController() {
       setMessages(prepare);
       setStreaming(true);
       setToolLog([]);
+      setAgentStatus(null);
       setTurnUsage(null);
       setToolOpen(true);
 
@@ -228,15 +260,16 @@ export function useChatController() {
     [refreshSessions, t],
   );
 
-  const send = async (prefill?: string, image?: { name: string; mime: string; data: string }) => {
-    const text = (prefill ?? input).trim();
+  const send = async (prefill?: string, image?: { name: string; mime: string; data: string }, workspaceRoot?: string | null, attachments: ChatAttachment[] = []) => {
+    let text = (prefill ?? input).trim();
     if (!text || streaming) return;
+    if (attachments.length) text += `\n\n附件：${attachments.map((file) => file.name).join('、')}`;
 
     // 没有当前会话时先自动新建
     let sid = activeSessionId;
     if (!sid) {
       try {
-        const s = await api.createSession();
+        const s = await api.createSession(mode);
         sid = s.id;
         setActiveSessionId(s.id);
         setSessions((prev) => [s, ...prev]);
@@ -250,7 +283,7 @@ export function useChatController() {
     const location = await getLocation();
     await streamTurn(
       (prev) => [...prev, { role: 'user', content: text, ...(image ? { imageUrl: `data:${image.mime};base64,${image.data}` } : {}) }],
-      (signal) => api.chatSSE(target, text, location, image ?? null, handleEvent, signal),
+      (signal) => api.chatSSE(target, text, location, image ?? null, attachments, workspaceRoot ?? null, handleEvent, signal),
     );
   };
 
@@ -269,7 +302,7 @@ export function useChatController() {
     const location = await getLocation();
     await streamTurn(
       (prev) => prev.slice(0, lastUser + 1),
-      (signal) => api.regenerateSSE(sid, location, handleEvent, signal),
+      (signal) => api.regenerateSSE(sid, location, mode === 'agent' ? workspaceRoot : null, handleEvent, signal),
     );
   };
 
@@ -284,7 +317,7 @@ export function useChatController() {
     const location = await getLocation();
     await streamTurn(
       (prev) => [...prev.slice(0, frontIndex), { role: 'user', content: text }],
-      (signal) => api.editMessageSSE(sid, serverIndex, text, location, handleEvent, signal),
+      (signal) => api.editMessageSSE(sid, serverIndex, text, location, mode === 'agent' ? workspaceRoot : null, handleEvent, signal),
     );
   };
 
@@ -333,6 +366,7 @@ export function useChatController() {
     setToolOpen,
     turnUsage,
     toolConfirmation,
+    agentStatus,
     decideTool,
     editingIndex,
     editText,

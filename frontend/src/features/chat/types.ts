@@ -15,8 +15,10 @@ export interface ChatMsg {
 /** 工具调用日志（结构化，便于卡片化展示） */
 export interface ToolLogItem {
   name: string;
+  args?: Record<string, unknown>;
   result?: string;
   error?: string;
+  status?: 'running' | 'completed' | 'failed';
 }
 
 /**

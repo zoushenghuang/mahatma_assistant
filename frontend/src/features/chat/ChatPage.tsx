@@ -1,14 +1,18 @@
-import { useEffect, useState } from 'react';
+import { message as toast } from 'antd';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { api, type ApiKeyStatus, type User } from '@/api';
 import ApiKeyDialog from '@/features/api-key/ApiKeyDialog';
-import KnowledgeDialog from '@/features/knowledge/KnowledgeDialog';
+import KnowledgePage from '@/features/knowledge/KnowledgePage';
 import SettingsDialog from '@/features/settings/SettingsDialog';
 import { useSettings } from '@/features/settings/SettingsProvider';
 import { ChatComposer } from './components/ChatComposer';
+import { AgentProgressPanel } from './components/AgentProgressPanel';
 import { ChatHeader } from './components/ChatHeader';
 import { MessageList } from './components/MessageList';
 import { SessionDrawer } from './components/SessionDrawer';
 import { SessionSidebar } from './components/SessionSidebar';
+import { WorkspaceNavigation } from './components/WorkspaceNavigation';
+import type { WorkspaceView } from './components/SessionSidebar';
 import { TokenUsageBadge } from './components/TokenUsageBadge';
 import { ToolLogCard } from './components/ToolLogCard';
 import { TypingIndicator } from './components/TypingIndicator';
@@ -18,15 +22,52 @@ import { useChatController } from './useChatController';
 /** 已登录后的聊天主界面：只做布局与弹窗编排，业务状态在 useChatController */
 export default function ChatPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const { t } = useSettings();
-  const chat = useChatController();
+  const [view, setView] = useState<WorkspaceView>('chat');
+  const [sessionMode, setSessionMode] = useState<'chat' | 'agent'>('chat');
+  const [workspaceRoot, setWorkspaceRoot] = useState(() => localStorage.getItem('dasheng_workspace_root') ?? '');
+  const chat = useChatController(sessionMode, workspaceRoot);
 
   // 我的 API Key 状态 + 知识库文档数（入口角标）
   const [keyStatus, setKeyStatus] = useState<ApiKeyStatus | null>(null);
   const [docCount, setDocCount] = useState(0);
 
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
-  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const agentMode = view === 'agent';
+  const [choosingWorkspace, setChoosingWorkspace] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const saved = Number(localStorage.getItem('dasheng_sidebar_width'));
+    return Number.isFinite(saved) && saved >= 210 && saved <= 460 ? saved : 260;
+  });
+  const resizeRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+  const isDesktop = Boolean(window.desktop);
+  const workspaceName = workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1) || '';
+  const selectWorkspace = (next: WorkspaceView) => {
+    if (next === 'chat' || next === 'agent') setSessionMode(next);
+    setView(next);
+  };
+
+  const chooseWorkspace = async () => {
+    setChoosingWorkspace(true);
+    try {
+      const selected = await window.desktop?.chooseProjectDirectory();
+      if (selected) { setWorkspaceRoot(selected); localStorage.setItem('dasheng_workspace_root', selected); }
+    } catch (error) { toast.error((error as Error).message || '选择文件夹失败'); }
+    finally { setChoosingWorkspace(false); }
+  };
+
+  const startResize = (event: PointerEvent<HTMLDivElement>) => {
+    resizeRef.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: sidebarWidth };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const moveResize = (event: PointerEvent<HTMLDivElement>) => {
+    const start = resizeRef.current;
+    if (start?.pointerId === event.pointerId) {
+      const width = Math.max(210, Math.min(460, start.startWidth + event.clientX - start.startX));
+      setSidebarWidth(width);
+      localStorage.setItem('dasheng_sidebar_width', String(width));
+    }
+  };
 
   useEffect(() => {
     api
@@ -44,14 +85,29 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
 
   return (
     <div className="flex h-screen overflow-hidden bg-night text-ink">
-      {/* ================= 左侧品牌栏 + 会话列表（lg+ 显示） ================= */}
+      <WorkspaceNavigation view={view} showAgent={isDesktop} onSelect={selectWorkspace} />
       <SessionSidebar
         sessions={chat.sessions}
         activeSessionId={chat.activeSessionId}
         onSelect={chat.openSession}
         onCreate={chat.newSession}
         onDelete={chat.removeSession}
+        view={view}
+        width={sidebarWidth}
+        projectName={workspaceName}
+        onChooseProject={chooseWorkspace}
+        choosingProject={choosingWorkspace}
       />
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整侧边栏宽度"
+        onPointerDown={startResize}
+        onPointerMove={moveResize}
+        onPointerUp={(event) => { if (resizeRef.current?.pointerId === event.pointerId) resizeRef.current = null; }}
+        onPointerCancel={() => { resizeRef.current = null; }}
+        className="group relative z-10 hidden w-1 shrink-0 cursor-col-resize touch-none bg-transparent hover:bg-gold/40 sm:block"
+      ><span className="absolute inset-y-0 -left-1 -right-1" /></div>
 
       {/* ================= 主聊天区 ================= */}
       <section className="flex min-w-0 flex-1 flex-col">
@@ -61,11 +117,16 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
           needKey={needKey}
           docCount={docCount}
           onOpenSessions={() => chat.setSessionDrawerOpen(true)}
-          onOpenKnowledge={() => setKnowledgeOpen(true)}
+          onOpenKnowledge={() => setView('knowledge')}
           onOpenKey={() => setKeyDialogOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onLogout={onLogout}
         />
+
+        {view === 'knowledge' ? (
+          <KnowledgePage onCountChange={setDocCount} />
+        ) : (
+          <>
 
         {/* 未配置 Key 时的引导条 */}
         {needKey && (
@@ -83,7 +144,10 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
         {/* 消息区 */}
         <main className="relative flex-1 overflow-y-auto">
           <div className="mx-auto max-w-4xl space-y-8 px-4 py-8 sm:px-6">
-            {chat.messages.length === 0 && !chat.streaming && <WelcomePanel onPick={chat.send} />}
+            {chat.messages.length === 0 && !chat.streaming && <WelcomePanel onPick={(text) => {
+              if (agentMode && !workspaceRoot.trim()) { toast.warning('请先选择项目文件夹'); return; }
+              chat.send(text, undefined, agentMode ? workspaceRoot.trim() : null);
+            }} />}
 
             <MessageList
               messages={chat.messages}
@@ -103,11 +167,13 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
               onRegenerate={chat.regenerate}
             />
 
-            <ToolLogCard
+            {chat.agentStatus && <AgentProgressPanel items={chat.toolLog} status={chat.agentStatus} />}
+
+            {!chat.agentStatus && <ToolLogCard
               items={chat.toolLog}
               open={chat.toolOpen}
               onToggle={() => chat.setToolOpen((v) => !v)}
-            />
+            />}
 
             {chat.toolConfirmation && (
               <div className="rounded-2xl border border-gold/50 bg-night-900 p-4">
@@ -123,20 +189,26 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
 
             <TokenUsageBadge usage={chat.turnUsage} />
 
-            {chat.streaming && chat.lastIsUser && <TypingIndicator />}
+            {chat.streaming && chat.lastIsUser && !chat.agentStatus && <TypingIndicator />}
 
             <div ref={chat.bottomRef} />
           </div>
         </main>
 
         <ChatComposer
+          agentMode={agentMode}
           input={chat.input}
           streaming={chat.streaming}
           onChange={chat.setInput}
-          onSend={(image) => chat.send(undefined, image)}
+          onSend={(image, attachments) => {
+            if (agentMode && !workspaceRoot.trim()) { toast.warning('请先选择项目文件夹'); return; }
+            chat.send(undefined, image, agentMode ? workspaceRoot.trim() : null, attachments);
+          }}
           onStop={chat.stop}
           onUploaded={() => setDocCount((count) => count + 1)}
         />
+          </>
+        )}
       </section>
 
       {/* ================= 移动端会话抽屉 ================= */}
@@ -159,11 +231,6 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
             setKeyDialogOpen(false);
           }}
         />
-      )}
-
-      {/* 「我的知识库」弹窗（上传文档 → RAG 检索 → 在线预览） */}
-      {knowledgeOpen && (
-        <KnowledgeDialog onClose={() => setKnowledgeOpen(false)} onCountChange={setDocCount} />
       )}
 
       {/* 设置弹窗（外观 / 语言） */}

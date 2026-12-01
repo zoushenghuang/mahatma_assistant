@@ -38,6 +38,8 @@ export interface ToolContext {
   sessionId?: string;
   // 用户当前所在位置（由前端浏览器定位上报），供获取当前位置天气等工具使用
   location?: { latitude: number; longitude: number };
+  /** Project root explicitly selected for Agent mode. */
+  workspaceRoot?: string;
 }
 
 // 一次对话消耗的 token 用量（由上游模型返回的 usage 汇总而来）
@@ -49,9 +51,9 @@ export interface TokenUsage {
 
 // 通过 SSE 推送给前端的事件类型
 export type AgentEvent =
-  | { type: 'run_start'; runId: string }
+  | { type: 'run_start'; runId: string; agentMode?: boolean }
   | { type: 'content'; text: string } // 文本增量（前端逐字渲染）
-  | { type: 'tool_start'; name: string } // 开始执行工具
+  | { type: 'tool_start'; name: string; args?: Record<string, unknown> } // 开始执行工具
   | { type: 'tool_end'; name: string; result: string } // 工具执行完成
   | { type: 'tool_confirmation'; confirmationId: string; name: string; args: Record<string, unknown> }
   // 整轮对话的 token 用量：工具循环可能有多轮请求，这里是各轮累加后的总量
