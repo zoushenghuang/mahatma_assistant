@@ -218,9 +218,15 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
   // 会话列表
   if (req.method === 'GET' && url.pathname === '/api/sessions') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     const mode = url.searchParams.get('mode') === 'agent' ? 'agent' : 'chat';
-    res.end(JSON.stringify(await listSessions(user!.id, mode)));
+    const sessions = await listSessions(user!.id, mode);
+    if (url.searchParams.get('includeLatest') === '1') {
+      const latestSessionId = sessions[0]?.id ?? null;
+      const latestMessages = latestSessionId ? await getDisplayMessages(latestSessionId) : [];
+      sendJson(res, 200, { sessions, latestSessionId, latestMessages });
+    } else {
+      sendJson(res, 200, sessions);
+    }
     return;
   }
 
@@ -228,7 +234,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   if (req.method === 'POST' && url.pathname === '/api/sessions') {
     const body = await readJson(req).catch(() => ({}));
     const mode = body?.mode === 'agent' ? 'agent' : 'chat';
-    const session = await createSession(user!.id, body?.title, mode);
+    const title = typeof body?.title === 'string' ? body.title : mode === 'agent' ? '新任务' : '新对话';
+    const session = await createSession(user!.id, title, mode);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(session));
     return;
@@ -271,7 +278,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     }
     let workspaceRoot: string | undefined;
     try { workspaceRoot = await parseWorkspaceRoot(body); } catch (error) { sendJson(res, 400, { error: (error as Error).message }); return; }
-    if ((session.mode === 'agent') !== Boolean(workspaceRoot)) { sendJson(res, 400, { error: '当前会话模式与项目目录不匹配' }); return; }
+    if (session.mode === 'chat' && workspaceRoot) { sendJson(res, 400, { error: '普通对话不能使用 Agent 项目目录' }); return; }
     const display = await getDisplayRows(sessionId);
     let lastUserIndex = -1;
     display.forEach((m, i) => {
@@ -283,7 +290,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     }
     // 截断该用户消息及其之后的所有消息（含回答与工具消息），再用原文重跑
     const removed = await truncateFromDisplayIndex(sessionId, lastUserIndex);
-    await streamChat(req, res, user!, sessionId, removed!.content, parseLocation(body), undefined, workspaceRoot, body?.allowWorkspaceWrites === true);
+    await streamChat(req, res, user!, sessionId, removed!.content, parseLocation(body), undefined, workspaceRoot, body?.allowWorkspaceWrites === true, session.mode === 'agent');
     return;
   }
 
@@ -302,7 +309,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     }
     let workspaceRoot: string | undefined;
     try { workspaceRoot = await parseWorkspaceRoot(body); } catch (error) { sendJson(res, 400, { error: (error as Error).message }); return; }
-    if ((session.mode === 'agent') !== Boolean(workspaceRoot)) { sendJson(res, 400, { error: '当前会话模式与项目目录不匹配' }); return; }
+    if (session.mode === 'chat' && workspaceRoot) { sendJson(res, 400, { error: '普通对话不能使用 Agent 项目目录' }); return; }
     if (!Number.isInteger(displayIndex) || displayIndex < 0) {
       sendJson(res, 400, { error: '消息序号不合法' });
       return;
@@ -319,7 +326,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return;
     }
     await truncateFromDisplayIndex(sessionId, displayIndex);
-    await streamChat(req, res, user!, sessionId, message, parseLocation(body), undefined, workspaceRoot, body?.allowWorkspaceWrites === true);
+    await streamChat(req, res, user!, sessionId, message, parseLocation(body), undefined, workspaceRoot, body?.allowWorkspaceWrites === true, session.mode === 'agent');
     return;
   }
 
@@ -484,8 +491,8 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, u
   let workspaceRoot: string | undefined;
   try { workspaceRoot = await parseWorkspaceRoot(body); }
   catch (error) { fail((error as Error).message); return; }
-  if ((session.mode === 'agent') !== Boolean(workspaceRoot)) {
-    fail(session.mode === 'agent' ? 'Agent 会话需要绑定项目文件夹' : '普通对话不能使用 Agent 项目目录');
+  if (session.mode === 'chat' && workspaceRoot) {
+    fail('普通对话不能使用 Agent 项目目录');
     return;
   }
   let taskMessage = message.trim();
@@ -513,7 +520,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, u
       return;
     }
   }
-  await streamChat(req, res, user, sessionId, taskMessage, parseLocation(body), image, workspaceRoot, body?.allowWorkspaceWrites === true);
+  await streamChat(req, res, user, sessionId, taskMessage, parseLocation(body), image, workspaceRoot, body?.allowWorkspaceWrites === true, session.mode === 'agent');
 }
 
 /**
@@ -530,6 +537,7 @@ async function streamChat(
   image?: { name: string; mime: string; data: string },
   workspaceRoot?: string,
   allowWorkspaceWrites = false,
+  agentMode = Boolean(workspaceRoot),
 ) {
   const runId = randomUUID();
   let stepIndex = 0;
@@ -560,7 +568,7 @@ async function streamChat(
   };
 
   try {
-    emit({ type: 'run_start', runId, agentMode: Boolean(workspaceRoot) });
+    emit({ type: 'run_start', runId, agentMode });
     // 对话前消息数（0 = 新会话：首条消息用于生成会话标题）
     const beforeCount = (await getDisplayMessages(sessionId)).length;
 

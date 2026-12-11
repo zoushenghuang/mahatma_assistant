@@ -7,6 +7,10 @@ import { useGeolocation } from '@/shared/hooks/useGeolocation';
 import { friendlyClientError } from '@/shared/lib/errors';
 import { toServerIndex, type ChatMsg, type ToolLogItem } from './types';
 
+function needsCurrentLocation(text: string): boolean {
+  return /天气|气温|温度|下雨|下雪|穿什么|冷不冷|热不热|带伞|降温/.test(text);
+}
+
 /**
  * 聊天页状态控制器
  *
@@ -19,6 +23,8 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
   // ===== 会话 =====
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [loadedMode, setLoadedMode] = useState(mode);
   const [sessionDrawerOpen, setSessionDrawerOpen] = useState(false);
 
   // ===== 消息与流式状态 =====
@@ -62,6 +68,8 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
     const requestId = ++openRequestRef.current;
     const requestedMode = modeRef.current;
     setActiveSessionId(id);
+    setMessages([]);
+    setHistoryLoading(true);
     setToolLog([]);
     setTurnUsage(null);
     setEditingIndex(null);
@@ -71,6 +79,8 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
       if (openRequestRef.current === requestId && modeRef.current === requestedMode) setMessages(history as ChatMsg[]);
     } catch {
       if (openRequestRef.current === requestId && modeRef.current === requestedMode) setMessages([]);
+    } finally {
+      if (openRequestRef.current === requestId && modeRef.current === requestedMode) setHistoryLoading(false);
     }
     setSessionDrawerOpen(false);
   }, []);
@@ -79,6 +89,8 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
   const newSession = useCallback(async () => {
     abortRef.current?.abort();
     setMessages([]);
+    setActiveSessionId(null);
+    setHistoryLoading(true);
     setToolLog([]);
     setTurnUsage(null);
     setEditingIndex(null);
@@ -90,6 +102,8 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
       setSessions((prev) => [s, ...prev]);
     } catch (err) {
       console.error('新建会话失败:', err);
+    } finally {
+      setHistoryLoading(false);
     }
     setSessionDrawerOpen(false);
   }, [mode]);
@@ -130,6 +144,7 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
     setActiveSessionId(null);
     (async () => {
       try {
+        setHistoryLoading(true);
         setSessions([]);
         setMessages([]);
         setActiveSessionId(null);
@@ -141,12 +156,16 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
         setEditingIndex(null);
         setEditText('');
         setStreaming(false);
-        const list = await api.listSessions(mode);
+        const result = await api.listSessionsWithLatest(mode);
         if (cancelled || modeRef.current !== requestedMode) return;
-        setSessions(list);
-        if (list.length > 0) openSession(list[0].id);
+        setSessions(result.sessions);
+        setActiveSessionId(result.latestSessionId);
+        setMessages(result.latestMessages as ChatMsg[]);
+        setLoadedMode(mode);
+        setHistoryLoading(false);
       } catch (err) {
         console.error('初始化失败:', err);
+        if (!cancelled) { setLoadedMode(mode); setHistoryLoading(false); }
       }
     })();
     return () => { cancelled = true; };
@@ -265,25 +284,21 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
     if (!text || streaming) return;
     if (attachments.length) text += `\n\n附件：${attachments.map((file) => file.name).join('、')}`;
 
-    // 没有当前会话时先自动新建
-    let sid = activeSessionId;
-    if (!sid) {
-      try {
-        const s = await api.createSession(mode);
-        sid = s.id;
-        setActiveSessionId(s.id);
-        setSessions((prev) => [s, ...prev]);
-      } catch {
-        return;
-      }
-    }
     setInput('');
-    const target = sid;
-    // 附带当前位置，供后端查询"当前位置天气"（未授权则为 null，不影响普通对话）
-    const location = await getLocation();
     await streamTurn(
       (prev) => [...prev, { role: 'user', content: text, ...(image ? { imageUrl: `data:${image.mime};base64,${image.data}` } : {}) }],
-      (signal) => api.chatSSE(target, text, location, image ?? null, attachments, workspaceRoot ?? null, allowWorkspaceWrites, handleEvent, signal),
+      async (signal) => {
+        let target = activeSessionId;
+        if (!target) {
+          const created = await api.createSession(mode);
+          if (signal.aborted) return;
+          target = created.id;
+          setActiveSessionId(created.id);
+          setSessions((prev) => [created, ...prev]);
+        }
+        const location = needsCurrentLocation(text) ? await getLocation() : null;
+        return api.chatSSE(target, text, location, image ?? null, attachments, workspaceRoot ?? null, allowWorkspaceWrites, handleEvent, signal);
+      },
     );
   };
 
@@ -299,10 +314,13 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
     if (lastUser < 0) return;
     setEditingIndex(null);
     setEditText('');
-    const location = await getLocation();
     await streamTurn(
       (prev) => prev.slice(0, lastUser + 1),
-      (signal) => api.regenerateSSE(sid, location, mode === 'agent' ? workspaceRoot : null, allowWorkspaceWrites, handleEvent, signal),
+      async (signal) => {
+        const originalPrompt = messages[lastUser]?.content ?? '';
+        const location = needsCurrentLocation(originalPrompt) ? await getLocation() : null;
+        return api.regenerateSSE(sid, location, mode === 'agent' ? workspaceRoot : null, allowWorkspaceWrites, handleEvent, signal);
+      },
     );
   };
 
@@ -314,10 +332,12 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
     const serverIndex = toServerIndex(messages, frontIndex);
     setEditingIndex(null);
     setEditText('');
-    const location = await getLocation();
     await streamTurn(
       (prev) => [...prev.slice(0, frontIndex), { role: 'user', content: text }],
-      (signal) => api.editMessageSSE(sid, serverIndex, text, location, mode === 'agent' ? workspaceRoot : null, allowWorkspaceWrites, handleEvent, signal),
+      async (signal) => {
+        const location = needsCurrentLocation(text) ? await getLocation() : null;
+        return api.editMessageSSE(sid, serverIndex, text, location, mode === 'agent' ? workspaceRoot : null, allowWorkspaceWrites, handleEvent, signal);
+      },
     );
   };
 
@@ -351,6 +371,8 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
     // 会话
     sessions,
     activeSessionId,
+    historyLoading,
+    loadedMode,
     sessionDrawerOpen,
     setSessionDrawerOpen,
     openSession,

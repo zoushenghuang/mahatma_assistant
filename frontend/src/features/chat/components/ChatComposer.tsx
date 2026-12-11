@@ -20,6 +20,7 @@ export function ChatComposer({
   onStop,
   onUploaded,
   agentMode = false,
+  disabled = false,
 }: {
   input: string;
   streaming: boolean;
@@ -28,6 +29,7 @@ export function ChatComposer({
   onStop: () => void;
   onUploaded?: (doc: KnowledgeDoc) => void;
   agentMode?: boolean;
+  disabled?: boolean;
 }) {
   const { t } = useSettings();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -36,6 +38,7 @@ export function ChatComposer({
   const [uploadNotice, setUploadNotice] = useState('');
   const [imagePreview, setImagePreview] = useState<{ name: string; url: string; file: File } | null>(null);
   const [agentFiles, setAgentFiles] = useState<File[]>([]);
+  const busy = streaming || disabled || uploading;
   useEffect(() => () => { if (imagePreview) URL.revokeObjectURL(imagePreview.url); }, [imagePreview]);
   useEffect(() => {
     setAgentFiles([]);
@@ -93,6 +96,7 @@ export function ChatComposer({
   };
 
   const submit = async () => {
+    if (busy) return;
     try {
       const image = imagePreview ? { name: imagePreview.name, mime: imagePreview.file.type, data: await readAsBase64(imagePreview.file) } : undefined;
       const attachments = agentMode ? await Promise.all(agentFiles.map(async (file) => ({
@@ -120,8 +124,8 @@ export function ChatComposer({
         <div className="rounded-3xl border border-night-600/80 bg-night-900/90 px-4 pt-3 shadow-panel transition focus-within:border-gold/60 focus-within:shadow-glow-gold-sm">
           {agentMode && (
             <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-night-700/60 pb-3">
-              <button type="button" disabled={streaming} onClick={() => fileRef.current?.click()} className="rounded-lg border border-night-600 px-3 py-1.5 text-xs text-ink-muted transition hover:border-gold/50 hover:text-gold">添加文件</button>
-              <button type="button" disabled={streaming} onClick={() => folderRef.current?.click()} className="rounded-lg border border-night-600 px-3 py-1.5 text-xs text-ink-muted transition hover:border-gold/50 hover:text-gold">添加文件夹</button>
+              <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} className="rounded-lg border border-night-600 px-3 py-1.5 text-xs text-ink-muted transition hover:border-gold/50 hover:text-gold disabled:opacity-50">添加文件</button>
+              <button type="button" disabled={busy} onClick={() => folderRef.current?.click()} className="rounded-lg border border-night-600 px-3 py-1.5 text-xs text-ink-muted transition hover:border-gold/50 hover:text-gold disabled:opacity-50">添加文件夹</button>
               {agentFiles.length > 0 && <span className="text-[11px] text-ink-faint">已选 {agentFiles.length} 个文件</span>}
               {agentFiles.length > 0 && <button type="button" onClick={() => setAgentFiles([])} className="ml-auto text-[11px] text-ink-faint hover:text-cinnabar-400">清空</button>}
               {agentFiles.length > 0 && <div className="flex w-full flex-wrap gap-1.5">{agentFiles.slice(0, 8).map((file, index) => <span key={`${file.name}-${file.lastModified}-${index}`} className="max-w-48 truncate rounded-md bg-night-800 px-2 py-1 text-[10px] text-ink-muted" title={file.webkitRelativePath || file.name}>{file.webkitRelativePath || file.name}</span>)}{agentFiles.length > 8 && <span className="px-1 py-1 text-[10px] text-ink-faint">+{agentFiles.length - 8}</span>}</div>}
@@ -141,7 +145,7 @@ export function ChatComposer({
             value={input}
             onChange={(e) => onChange(e.target.value)}
             placeholder={t('chat.inputPlaceholder')}
-            disabled={streaming || uploading}
+            disabled={busy}
             autoSize={{ minRows: 2, maxRows: 6 }}
             onPressEnter={(e) => {
               if (!e.shiftKey) {
@@ -152,13 +156,13 @@ export function ChatComposer({
             className="!resize-none !border-0 !bg-transparent !px-1 !py-2 !shadow-none focus:!shadow-none"
           />
           <div className="flex items-center justify-between border-t border-night-700/60 pb-1 pt-2">
-            {!agentMode && <button type="button" disabled={streaming || uploading} onClick={() => fileRef.current?.click()} aria-label={t('chat.uploadFile')} title={t('chat.uploadFile')} className="flex h-10 w-10 items-center justify-center rounded-xl text-ink-muted transition hover:bg-gold/10 hover:text-gold disabled:opacity-50">
+            {!agentMode && <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} aria-label={t('chat.uploadFile')} title={t('chat.uploadFile')} className="flex h-10 w-10 items-center justify-center rounded-xl text-ink-muted transition hover:bg-gold/10 hover:text-gold disabled:opacity-50">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-6 w-6" aria-hidden="true"><path d="m21.4 11.1-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5" /></svg>
             </button>}
             {streaming ? (
               <Button variant="danger" size="large" icon={<StopIcon />} aria-label={t('chat.stop')} onClick={onStop} />
             ) : (
-              <Button variant="primary" htmlType="submit" size="large" icon={<SendIcon />} disabled={!input.trim()} aria-label={t('chat.send')} />
+              <Button variant="primary" htmlType="submit" size="large" icon={<SendIcon />} disabled={!input.trim() || disabled} aria-label={t('chat.send')} />
             )}
           </div>
         </div>

@@ -6,6 +6,15 @@ export function listSessions(mode: 'chat' | 'agent' = 'chat'): Promise<Session[]
   return requestJson<Session[]>(`/sessions?mode=${mode}`);
 }
 
+/** 加载某种工作区的会话列表，并在同一次请求中返回最近会话消息 */
+export function listSessionsWithLatest(mode: 'chat' | 'agent'): Promise<{
+  sessions: Session[];
+  latestSessionId: string | null;
+  latestMessages: DisplayMessage[];
+}> {
+  return requestJson(`/sessions?mode=${mode}&includeLatest=1`);
+}
+
 /** 新建会话 */
 export function createSession(mode: 'chat' | 'agent' = 'chat'): Promise<Session> {
   return post<Session>('/sessions', { mode });

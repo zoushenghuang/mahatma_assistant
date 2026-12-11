@@ -24,11 +24,9 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
   const { t } = useSettings();
   const [view, setView] = useState<WorkspaceView>('chat');
   const [sessionMode, setSessionMode] = useState<'chat' | 'agent'>('chat');
-  const [workspaceRoot, setWorkspaceRoot] = useState(() => localStorage.getItem('dasheng_workspace_root') ?? '');
-  const [allowWorkspaceWrites, setAllowWorkspaceWrites] = useState(() => {
-    const root = localStorage.getItem('dasheng_workspace_root') ?? '';
-    return root ? localStorage.getItem(`dasheng_full_access:${root}`) === 'true' : false;
-  });
+  // A project directory is an explicit per-task choice; never silently reuse the last task's folder.
+  const [workspaceRoot, setWorkspaceRoot] = useState('');
+  const [allowWorkspaceWrites, setAllowWorkspaceWrites] = useState(false);
   const chat = useChatController(sessionMode, workspaceRoot, allowWorkspaceWrites);
 
   // 我的 API Key 状态 + 知识库文档数（入口角标）
@@ -49,6 +47,22 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
   const selectWorkspace = (next: WorkspaceView) => {
     if (next === 'chat' || next === 'agent') setSessionMode(next);
     setView(next);
+  };
+
+  const clearTaskWorkspace = () => {
+    setWorkspaceRoot('');
+    setAllowWorkspaceWrites(false);
+    localStorage.removeItem('dasheng_workspace_root');
+  };
+
+  const createWorkspaceSession = () => {
+    if (sessionMode === 'agent') clearTaskWorkspace();
+    chat.newSession();
+  };
+
+  const openWorkspaceSession = (id: string) => {
+    if (sessionMode === 'agent') clearTaskWorkspace();
+    chat.openSession(id);
   };
 
   const chooseWorkspace = async () => {
@@ -89,16 +103,17 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
   }, []);
 
   const needKey = keyStatus !== null && keyStatus.required && !keyStatus.hasKey;
+  const loadingWorkspace = chat.historyLoading || chat.loadedMode !== sessionMode;
   const sessionTitle = chat.sessions.find((s) => s.id === chat.activeSessionId)?.title;
 
   return (
     <div className="flex h-screen overflow-hidden bg-night text-ink">
       <WorkspaceNavigation view={view} showAgent={isDesktop} onSelect={selectWorkspace} />
       <SessionSidebar
-        sessions={chat.sessions}
-        activeSessionId={chat.activeSessionId}
-        onSelect={chat.openSession}
-        onCreate={chat.newSession}
+        sessions={chat.loadedMode === sessionMode ? chat.sessions : []}
+        activeSessionId={chat.loadedMode === sessionMode ? chat.activeSessionId : null}
+        onSelect={openWorkspaceSession}
+        onCreate={createWorkspaceSession}
         onDelete={chat.removeSession}
         view={view}
         width={sidebarWidth}
@@ -157,8 +172,8 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
         {/* 消息区 */}
         <main className="relative flex-1 overflow-y-auto">
           <div className="mx-auto max-w-4xl space-y-8 px-4 py-8 sm:px-6">
-            {chat.messages.length === 0 && !chat.streaming && <WelcomePanel onPick={(text) => {
-              if (agentMode && !workspaceRoot.trim()) { toast.warning('请先选择项目文件夹'); return; }
+            {loadingWorkspace && !chat.streaming && chat.messages.length === 0 && <div className="flex min-h-48 items-center justify-center text-sm text-ink-faint">正在打开任务…</div>}
+            {!loadingWorkspace && chat.messages.length === 0 && !chat.streaming && <WelcomePanel mode={agentMode ? 'agent' : 'chat'} onPick={(text) => {
               chat.send(text, undefined, agentMode ? workspaceRoot.trim() : null);
             }} />}
 
@@ -212,11 +227,11 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
 
         <ChatComposer
           agentMode={agentMode}
+          disabled={loadingWorkspace}
           input={chat.input}
           streaming={chat.streaming}
           onChange={chat.setInput}
           onSend={(image, attachments) => {
-            if (agentMode && !workspaceRoot.trim()) { toast.warning('请先选择项目文件夹'); return; }
             chat.send(undefined, image, agentMode ? workspaceRoot.trim() : null, attachments);
           }}
           onStop={chat.stop}
@@ -229,11 +244,11 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
       {/* ================= 移动端会话抽屉 ================= */}
       <SessionDrawer
         open={chat.sessionDrawerOpen}
-        sessions={chat.sessions}
-        activeSessionId={chat.activeSessionId}
+        sessions={chat.loadedMode === sessionMode ? chat.sessions : []}
+        activeSessionId={chat.loadedMode === sessionMode ? chat.activeSessionId : null}
         onClose={() => chat.setSessionDrawerOpen(false)}
-        onSelect={chat.openSession}
-        onCreate={chat.newSession}
+        onSelect={openWorkspaceSession}
+        onCreate={createWorkspaceSession}
         onDelete={chat.removeSession}
       />
 

@@ -198,6 +198,7 @@ export async function initDb(): Promise<void> {
   if (!(await hasColumn('sessions', 'mode'))) {
     await pool.query(`ALTER TABLE sessions ADD COLUMN mode VARCHAR(16) NOT NULL DEFAULT 'chat' AFTER title`);
   }
+  await pool.query(`UPDATE sessions SET title = '新任务' WHERE mode = 'agent' AND title = '新对话'`);
   // 用户自填 API Key 的列
   if (!(await hasColumn('users', 'api_key'))) {
     await pool.query(`ALTER TABLE users ADD COLUMN api_key TEXT NULL AFTER password_hash`);
@@ -408,14 +409,15 @@ type MessageDbRow = RowDataPacket & {
 // ============ 会话 CRUD ============
 
 /** 新建会话（归属指定用户） */
-export async function createSession(userId: string, title = '新对话', mode: 'chat' | 'agent' = 'chat'): Promise<SessionRow> {
+export async function createSession(userId: string, title: string | undefined = undefined, mode: 'chat' | 'agent' = 'chat'): Promise<SessionRow> {
   const now = Date.now();
   const id = randomUUID();
+  const resolvedTitle = title?.trim() || (mode === 'agent' ? '新任务' : '新对话');
   await pool.query(
     `INSERT INTO sessions (id, user_id, title, mode, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-    [id, userId, title, mode, now, now],
+    [id, userId, resolvedTitle, mode, now, now],
   );
-  return { id, userId, title, mode, createdAt: now, updatedAt: now };
+  return { id, userId, title: resolvedTitle, mode, createdAt: now, updatedAt: now };
 }
 
 /** 某用户的会话列表（按最近活跃排序，数据按用户隔离） */

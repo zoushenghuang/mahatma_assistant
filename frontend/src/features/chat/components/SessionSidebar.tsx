@@ -41,11 +41,12 @@ export function SessionSidebar({
             </button>
           </div>
           {view === 'agent' && <div className="px-3 pt-4">
-            <p className="mb-2 px-1 text-[10px] font-medium uppercase tracking-widest text-ink-faint">项目目录</p>
+            <p className="mb-2 px-1 text-[10px] font-medium uppercase tracking-widest text-ink-faint">工作目录（可选）</p>
             <button type="button" onClick={onChooseProject} disabled={choosingProject} className="flex w-full items-center gap-2 rounded-xl border border-night-600 bg-night-800/70 px-3 py-2.5 text-left text-xs text-ink-muted transition hover:border-gold/40 hover:text-gold disabled:opacity-50">
               <BoltIcon className="h-4 w-4 shrink-0" />
-              <span className="min-w-0 flex-1 truncate">{choosingProject ? '正在选择…' : projectName || '选择项目文件夹'}</span>
+              <span className="min-w-0 flex-1 truncate">{choosingProject ? '正在选择…' : projectName || '选择文件夹（按需）'}</span>
             </button>
+            <p className="mt-2 px-1 text-[10px] leading-relaxed text-ink-faint">这是授权本机访问，不会上传整个项目；新任务不会自动沿用上一个目录。</p>
             <label className={`mt-2 flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2.5 transition ${allowWorkspaceWrites ? 'border-gold/40 bg-gold/10' : 'border-night-700/70 bg-night-900/30'}`}>
               <input type="checkbox" className="mt-0.5 accent-amber-500" checked={allowWorkspaceWrites} disabled={!projectName} onChange={(event) => onAllowWorkspaceWritesChange(event.target.checked)} />
               <span className="min-w-0">
