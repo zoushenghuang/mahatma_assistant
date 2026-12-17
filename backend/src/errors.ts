@@ -33,12 +33,20 @@ export function friendlyErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? '');
   const text = raw.toLowerCase();
 
+  if (/path escapes the selected project directory through a symlink|path escapes the selected project directory|修改被工作目录安全检查拦截/.test(text)) {
+    return '修改被工作目录安全检查拦截：目标文件是指向所选目录之外的符号链接。请将它替换为普通文件，或选择链接实际指向的目录后重试。';
+  }
+  if (/maximum tool|最大工具循环次数|最大工具调用轮次/.test(text)) {
+    return '任务未完成：Agent 连续调用工具仍未完成目标。请缩小任务范围后重试。';
+  }
+
   // 1) API Key 无效 / 鉴权失败
   if (/401|403|unauthorized|authentication fails|invalid[_ -]?api[_ -]?key/.test(text)) {
     return FRIENDLY_MESSAGES.invalidKey;
   }
-  // 2) 额度 / 余额不足
-  if (/402|insufficient|exceeded your current quota|balance/.test(text)) {
+  // 2) 额度 / 余额不足。不要匹配泛化的 "insufficient"：LangChain 的
+  // "insufficient tool messages" 是对话历史错误，与 API 余额无关。
+  if (/\b402\b|insufficient[_ -]?(?:quota|funds|balance)|exceeded your current quota|quota[_ -]?(?:exceeded|insufficient)|(?:account|billing)[_ -]?(?:balance|credit)[_ -]?(?:insufficient|low)/.test(text)) {
     return FRIENDLY_MESSAGES.quota;
   }
   // 3) 触发限流

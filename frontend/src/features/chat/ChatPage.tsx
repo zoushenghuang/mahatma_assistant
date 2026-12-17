@@ -66,6 +66,10 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
   };
 
   const chooseWorkspace = async () => {
+    if (!window.desktop?.chooseProjectDirectory) {
+      toast.warning('选择本机工作目录需要使用桌面版');
+      return;
+    }
     setChoosingWorkspace(true);
     try {
       const selected = await window.desktop?.chooseProjectDirectory();
@@ -117,14 +121,6 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
         onDelete={chat.removeSession}
         view={view}
         width={sidebarWidth}
-        projectName={workspaceName}
-        onChooseProject={chooseWorkspace}
-        choosingProject={choosingWorkspace}
-        allowWorkspaceWrites={allowWorkspaceWrites}
-        onAllowWorkspaceWritesChange={(allowed) => {
-          setAllowWorkspaceWrites(allowed);
-          if (workspaceRoot) localStorage.setItem(`dasheng_full_access:${workspaceRoot}`, String(allowed));
-        }}
       />
       <div
         role="separator"
@@ -227,6 +223,15 @@ export default function ChatPage({ user, onLogout }: { user: User; onLogout: () 
 
         <ChatComposer
           agentMode={agentMode}
+          projectName={workspaceName}
+          choosingProject={choosingWorkspace}
+          onChooseProject={chooseWorkspace}
+          onClearProject={clearTaskWorkspace}
+          allowWorkspaceWrites={allowWorkspaceWrites}
+          onAllowWorkspaceWritesChange={(allowed) => {
+            setAllowWorkspaceWrites(allowed);
+            if (workspaceRoot) localStorage.setItem(`dasheng_full_access:${workspaceRoot}`, String(allowed));
+          }}
           disabled={loadingWorkspace}
           input={chat.input}
           streaming={chat.streaming}

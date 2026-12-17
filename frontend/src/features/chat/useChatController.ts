@@ -71,6 +71,8 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
     setMessages([]);
     setHistoryLoading(true);
     setToolLog([]);
+    setAgentStatus(null);
+    setToolConfirmation(null);
     setTurnUsage(null);
     setEditingIndex(null);
     setStreaming(false);
@@ -92,6 +94,8 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
     setActiveSessionId(null);
     setHistoryLoading(true);
     setToolLog([]);
+    setAgentStatus(null);
+    setToolConfirmation(null);
     setTurnUsage(null);
     setEditingIndex(null);
     setStreaming(false);
@@ -126,6 +130,8 @@ export function useChatController(mode: 'chat' | 'agent' = 'chat', workspaceRoot
           setActiveSessionId(null);
           setMessages([]);
           setToolLog([]);
+          setAgentStatus(null);
+          setToolConfirmation(null);
           setTurnUsage(null);
           setEditingIndex(null);
           setStreaming(false);

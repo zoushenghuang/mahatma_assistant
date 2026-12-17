@@ -58,6 +58,7 @@ const SYSTEM_PROMPT = `你是"大圣助手"，一个神通广大的**通用智�
 
 使用规则：
 - 绝不要根据聊天历史、上次任务或目录名推断用户当前的项目。只有本轮请求实际提供了 project_* 工具时，才可读取/修改该工作目录；没有这些工具时，不得声称已查看或修改本机文件。若用户要求操作本机文件，请明确提示其为当前任务选择工作目录或上传相关文件。
+- 工程 Agent 模式下，只要本轮提供了 project_* 工具，用户要求修改项目或指向项目里的具体文件（例如“这个里面的 index.html”）时，必须先调用 project_list_files / project_read_file 检查实际文件，再继续任务；不得仅凭历史错误回复“没有文件内容/没有项目工具”，也不要让用户把已经能读取的文件粘贴到聊天里。
 - 当前应用没有直接生成图片文件或 .pptx 文件的工具。用户提出这类需求时，可以协助构思图片提示词、PPT 大纲和逐页内容，但必须明确不能在当前应用中直接交付图片或 .pptx 文件，不得声称已生成。
 - 工程 Agent 模式中（存在 project_* 工具），任务完成时必须明确总结「已完成 / 未完成」，列出修改文件、运行过的验证命令及结果；未执行验证时明确说明。
 - 先判断：只有问题确实需要**实时/外部数据**或**只有工具才能办到的事**
@@ -306,20 +307,24 @@ export async function runChat(
   let iterations = 0;
   while (toolCalls.length > 0) {
     iterations += 1;
-    if (iterations >= MAX_ITERATIONS) {
+    if (iterations > MAX_ITERATIONS) {
       console.warn(`[Agent] 达到最大工具循环次数 ${MAX_ITERATIONS}，终止`);
-      break;
+      throw new Error(`任务未完成：已达到最大工具调用轮次 ${MAX_ITERATIONS}`);
     }
 
     // 逐个执行工具：SSE 日志 + 结果写回历史
     // （注意：第一轮带 tool_calls 的 AI 输出已由 RunnableWithMessageHistory 自动保存，
     //   这里只需补 ToolMessage 与之配对）
+    let workspaceBoundaryFailure: string | undefined;
     for (const tc of toolCalls) {
       console.log(`[Agent] 调用工具: ${tc.name}，入参: ${JSON.stringify(tc.args)}`);
       emit({ type: 'tool_start', name: tc.name, args: tc.args });
 
       let result: string;
       try {
+        if (workspaceBoundaryFailure) {
+          throw new Error('因前一个文件路径越界，此工具调用未执行。');
+        }
         if (requiresToolConfirmation(tc.name, options.allowWorkspaceWrites === true)) {
           const approved = await waitForToolConfirmation(options.user.id, signal, (confirmationId) => {
             emit({ type: 'tool_confirmation', confirmationId, name: tc.name, args: tc.args });
@@ -339,9 +344,16 @@ export async function runChat(
         console.error(`[Agent] 工具 ${tc.name} 执行出错: ${err?.message ?? err}`);
         // fatal: false —— 只是这一个工具失败，对话继续，前端记进法宝日志即可
         emit({ type: 'error', message: result, fatal: false });
+        if (/Path escapes the selected project directory/.test(String(err?.message ?? err))) {
+          workspaceBoundaryFailure = '修改被工作目录安全检查拦截：目标文件是指向所选目录之外的符号链接。请将它替换为普通文件，或选择链接实际指向的目录后重试。';
+        }
       }
       await history.addMessage(new ToolMessage({ content: result, tool_call_id: tc.id }));
     }
+
+    // A path boundary violation is deterministic. Do not ask the model to retry
+    // the same blocked write repeatedly and burn tokens; fail this run clearly.
+    if (workspaceBoundaryFailure) throw new Error(workspaceBoundaryFailure);
 
     // 关键节点：LangChain —— 携带工具结果继续推理（从 MySQL 读回完整上下文）
     // 注意：这里直接调模型、绕过了 prompt，必须手动补回系统提示词 + 记忆锚点，

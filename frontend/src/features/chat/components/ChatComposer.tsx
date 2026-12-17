@@ -1,8 +1,7 @@
 import { Input, message } from 'antd';
-import { CloseIcon, SendIcon, StopIcon } from '@/components/icons';
+import { ArrowUpIcon, CloseIcon, FileIcon, FolderIcon, PlusIcon, StopIcon } from '@/components/icons';
 import { useEffect, useRef, useState } from 'react';
 import { api, type KnowledgeDoc } from '@/api';
-import { Button } from '@/components/ui/Button';
 import { useSettings } from '@/features/settings/SettingsProvider';
 import { readAsBase64 } from '@/features/knowledge/utils';
 import type { ChatAttachment } from '@/api/chat';
@@ -10,6 +9,10 @@ import type { ChatAttachment } from '@/api/chat';
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_AGENT_BYTES = 12 * 1024 * 1024;
 const ACCEPTED_EXTENSIONS = new Set(['txt','md','markdown','json','csv','tsv','log','yml','yaml','xml','html','htm','js','ts','jsx','tsx','py','java','go','rs','c','cpp','h','cs','rb','php','sh','sql','css','scss','ini','conf','env','toml','pdf','docx']);
+
+function formatBytes(bytes: number): string {
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 /** 底部输入区：输入框 + 发送 / 停止 */
 export function ChatComposer({
@@ -21,6 +24,12 @@ export function ChatComposer({
   onUploaded,
   agentMode = false,
   disabled = false,
+  projectName = '',
+  choosingProject = false,
+  onChooseProject,
+  onClearProject,
+  allowWorkspaceWrites = false,
+  onAllowWorkspaceWritesChange,
 }: {
   input: string;
   streaming: boolean;
@@ -30,12 +39,20 @@ export function ChatComposer({
   onUploaded?: (doc: KnowledgeDoc) => void;
   agentMode?: boolean;
   disabled?: boolean;
+  projectName?: string;
+  choosingProject?: boolean;
+  onChooseProject?: () => void;
+  onClearProject?: () => void;
+  allowWorkspaceWrites?: boolean;
+  onAllowWorkspaceWritesChange?: (allowed: boolean) => void;
 }) {
   const { t } = useSettings();
   const fileRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadNotice, setUploadNotice] = useState('');
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
+  const [parsedFiles, setParsedFiles] = useState<string[]>([]);
   const [imagePreview, setImagePreview] = useState<{ name: string; url: string; file: File } | null>(null);
   const [agentFiles, setAgentFiles] = useState<File[]>([]);
   const busy = streaming || disabled || uploading;
@@ -44,6 +61,7 @@ export function ChatComposer({
     setAgentFiles([]);
     setImagePreview(null);
     setUploadNotice('');
+    setParsedFiles([]);
   }, [agentMode]);
 
   const uploadFiles = async (files: FileList | null, fromFolder = false) => {
@@ -85,6 +103,7 @@ export function ChatComposer({
         const doc = await api.uploadDocument({ filename: file.name, mime: file.type, data: await readAsBase64(file) });
         if (doc.status !== 'ready') throw new Error(doc.error || `${file.name} 解析失败。`);
         onUploaded?.(doc);
+        setParsedFiles((current) => [...current, file.name]);
         setUploadNotice(`已解析：${file.name}，现在可以提问。`);
       }
     } catch (err) {
@@ -107,6 +126,7 @@ export function ChatComposer({
       onSend(image, attachments);
       if (imagePreview) setImagePreview(null);
       if (agentMode) setAgentFiles([]);
+      setUploadNotice('');
     } catch (err) { message.error((err as Error).message || '读取图片失败'); }
   };
 
@@ -120,27 +140,28 @@ export function ChatComposer({
         }}
       >
         <input ref={fileRef} type="file" multiple accept={agentMode ? '.txt,.md,.markdown,.json,.csv,.ts,.tsx,.js,.jsx,.py,.java,.go,.rs,.c,.cpp,.h,.cs,.rb,.php,.sh,.sql,.css,.scss,.yml,.yaml,.xml,.html,.htm,.log,.env,.toml,.pdf,.docx' : 'image/*,.txt,.md,.markdown,.json,.csv,.tsv,.log,.yml,.yaml,.xml,.html,.htm,.js,.ts,.jsx,.tsx,.py,.java,.go,.rs,.c,.cpp,.h,.cs,.rb,.php,.sh,.sql,.css,.scss,.ini,.conf,.env,.toml,.pdf,.docx'} className="hidden" onChange={(e) => uploadFiles(e.target.files)} />
-        {agentMode && <input ref={(element) => { folderRef.current = element; element?.setAttribute('webkitdirectory', ''); element?.setAttribute('directory', ''); }} type="file" multiple className="hidden" onChange={(e) => uploadFiles(e.target.files, true)} />}
-        <div className="rounded-3xl border border-night-600/80 bg-night-900/90 px-4 pt-3 shadow-panel transition focus-within:border-gold/60 focus-within:shadow-glow-gold-sm">
-          {agentMode && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-night-700/60 pb-3">
-              <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} className="rounded-lg border border-night-600 px-3 py-1.5 text-xs text-ink-muted transition hover:border-gold/50 hover:text-gold disabled:opacity-50">添加文件</button>
-              <button type="button" disabled={busy} onClick={() => folderRef.current?.click()} className="rounded-lg border border-night-600 px-3 py-1.5 text-xs text-ink-muted transition hover:border-gold/50 hover:text-gold disabled:opacity-50">添加文件夹</button>
-              {agentFiles.length > 0 && <span className="text-[11px] text-ink-faint">已选 {agentFiles.length} 个文件</span>}
-              {agentFiles.length > 0 && <button type="button" onClick={() => setAgentFiles([])} className="ml-auto text-[11px] text-ink-faint hover:text-cinnabar-400">清空</button>}
-              {agentFiles.length > 0 && <div className="flex w-full flex-wrap gap-1.5">{agentFiles.slice(0, 8).map((file, index) => <span key={`${file.name}-${file.lastModified}-${index}`} className="max-w-48 truncate rounded-md bg-night-800 px-2 py-1 text-[10px] text-ink-muted" title={file.webkitRelativePath || file.name}>{file.webkitRelativePath || file.name}</span>)}{agentFiles.length > 8 && <span className="px-1 py-1 text-[10px] text-ink-faint">+{agentFiles.length - 8}</span>}</div>}
-            </div>
-          )}
-          {imagePreview && (
-            <div className="mb-3 flex items-start">
-              <div className="group relative h-24 w-24 overflow-hidden rounded-xl border border-night-600 bg-night-900">
-                <img src={imagePreview.url} alt={imagePreview.name} className="h-full w-full object-cover" />
-                <button type="button" onClick={() => setImagePreview(null)} aria-label="移除图片" className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition group-hover:opacity-100 focus:opacity-100">
-                  <CloseIcon className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
+        <input ref={(element) => { folderRef.current = element; element?.setAttribute('webkitdirectory', ''); element?.setAttribute('directory', ''); }} type="file" multiple className="hidden" onChange={(e) => uploadFiles(e.target.files, true)} />
+        <div className="relative rounded-[28px] border border-night-600/80 bg-night-900/90 p-3 shadow-panel transition focus-within:border-gold/60 focus-within:shadow-glow-gold-sm sm:p-4">
+          {(agentFiles.length > 0 || parsedFiles.length > 0 || imagePreview || (agentMode && projectName)) && <div className="mb-3 flex flex-wrap items-start gap-2">
+            {agentMode && projectName && <div className="flex max-w-full items-center gap-2 rounded-xl border border-night-600 bg-night-800/50 p-2.5" title={projectName}>
+              <FolderIcon className="h-5 w-5 shrink-0 text-gold" />
+              <div className="min-w-0"><div className="max-w-64 truncate text-xs font-medium text-ink">{projectName}</div><div className="text-[10px] text-ink-faint">工作目录</div></div>
+              <button type="button" disabled={busy} onClick={onClearProject} aria-label="取消关联工作目录" title="取消关联工作目录" className="ml-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink-faint hover:bg-night-700 hover:text-cinnabar-400 disabled:opacity-50"><CloseIcon className="h-3.5 w-3.5" /></button>
+            </div>}
+            {agentFiles.map((file, index) => <div key={`${file.name}-${file.lastModified}-${index}`} className="flex w-56 max-w-full items-center gap-2.5 rounded-xl border border-night-600 bg-night-800/50 p-2.5" title={file.webkitRelativePath || file.name}>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gold/10 text-gold"><FileIcon className="h-5 w-5" /></span>
+              <div className="min-w-0 flex-1"><div className="truncate text-xs font-medium text-ink">{file.name}</div><div className="truncate text-[10px] text-ink-faint">{file.webkitRelativePath ? '文件夹中的文件' : '文件'} · {formatBytes(file.size)}</div></div>
+              <button type="button" onClick={() => setAgentFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))} aria-label={`移除附件 ${file.name}`} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink-faint hover:bg-night-700 hover:text-cinnabar-400"><CloseIcon className="h-3.5 w-3.5" /></button>
+            </div>)}
+            {parsedFiles.map((name, index) => <div key={`${name}-${index}`} className="flex w-56 max-w-full items-center gap-2.5 rounded-xl border border-night-600 bg-night-800/50 p-2.5" title={name}>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gold/10 text-gold"><FileIcon className="h-5 w-5" /></span>
+              <div className="min-w-0 flex-1"><div className="truncate text-xs font-medium text-ink">{name}</div><div className="text-[10px] text-emerald-600">已解析，可提问</div></div>
+            </div>)}
+            {imagePreview && <div className="group relative h-[72px] w-[72px] overflow-hidden rounded-xl border border-night-600 bg-night-800" title={imagePreview.name}>
+              <img src={imagePreview.url} alt={imagePreview.name} className="h-full w-full object-cover" />
+              <button type="button" onClick={() => setImagePreview(null)} aria-label="移除图片" className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition group-hover:opacity-100 focus:opacity-100"><CloseIcon className="h-3.5 w-3.5" /></button>
+            </div>}
+          </div>}
           <Input.TextArea
             value={input}
             onChange={(e) => onChange(e.target.value)}
@@ -155,19 +176,30 @@ export function ChatComposer({
             }}
             className="!resize-none !border-0 !bg-transparent !px-1 !py-2 !shadow-none focus:!shadow-none"
           />
-          <div className="flex items-center justify-between border-t border-night-700/60 pb-1 pt-2">
-            {!agentMode && <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} aria-label={t('chat.uploadFile')} title={t('chat.uploadFile')} className="flex h-10 w-10 items-center justify-center rounded-xl text-ink-muted transition hover:bg-gold/10 hover:text-gold disabled:opacity-50">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-6 w-6" aria-hidden="true"><path d="m21.4 11.1-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5" /></svg>
-            </button>}
+          {uploadNotice && <div className="px-2 pb-2 text-xs text-emerald-600">{uploadNotice}</div>}
+          <div className="flex items-center justify-between border-t border-night-700/60 pt-2">
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <button type="button" disabled={busy} onClick={() => setAttachmentMenuOpen((open) => !open)} aria-label="添加附件" title="添加附件" aria-expanded={attachmentMenuOpen} className="flex h-9 w-9 items-center justify-center rounded-full text-ink-muted transition hover:bg-night-800 hover:text-ink disabled:opacity-50"><PlusIcon className="h-5 w-5" /></button>
+                {attachmentMenuOpen && <div className="absolute bottom-11 left-0 z-20 w-48 rounded-xl border border-night-600 bg-night-900 p-1.5 shadow-panel">
+                  <button type="button" onClick={() => { setAttachmentMenuOpen(false); fileRef.current?.click(); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs text-ink-muted hover:bg-night-800 hover:text-ink"><FileIcon className="h-4 w-4" />添加文件</button>
+                  <button type="button" onClick={() => { setAttachmentMenuOpen(false); folderRef.current?.click(); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs text-ink-muted hover:bg-night-800 hover:text-ink"><FolderIcon className="h-4 w-4" />添加文件夹</button>
+                  {agentMode && <button type="button" onClick={() => { setAttachmentMenuOpen(false); onChooseProject?.(); }} disabled={busy || choosingProject} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs text-ink-muted hover:bg-night-800 hover:text-ink disabled:opacity-50"><FolderIcon className="h-4 w-4" />{choosingProject ? '正在选择工作目录…' : projectName ? '更换工作目录' : '选择工作目录'}</button>}
+                </div>}
+              </div>
+              {agentMode && <label title="关闭时，每次修改文件或运行命令前都会询问你" className={`flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-xs transition hover:bg-night-800 ${allowWorkspaceWrites ? 'text-gold' : 'text-ink-muted'} ${!projectName || busy ? 'cursor-not-allowed opacity-50' : ''}`}>
+                <input type="checkbox" className="h-4 w-4 accent-amber-500" checked={allowWorkspaceWrites} disabled={!projectName || busy} onChange={(event) => onAllowWorkspaceWritesChange?.(event.target.checked)} />
+                <span>允许完全访问</span>
+              </label>}
+            </div>
             {streaming ? (
-              <Button variant="danger" size="large" icon={<StopIcon />} aria-label={t('chat.stop')} onClick={onStop} />
+              <button type="button" aria-label={t('chat.stop')} title={t('chat.stop')} onClick={onStop} className="flex h-11 w-11 items-center justify-center rounded-full bg-cinnabar text-white shadow-sm transition hover:brightness-110"><StopIcon className="h-4 w-4" /></button>
             ) : (
-              <Button variant="primary" htmlType="submit" size="large" icon={<SendIcon />} disabled={!input.trim() || disabled} aria-label={t('chat.send')} />
+              <button type="submit" disabled={!input.trim() || disabled} aria-label={t('chat.send')} title={input.trim() ? t('chat.send') : '输入任务后发送'} className="flex h-11 w-11 items-center justify-center rounded-full bg-gold text-white shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:bg-night-700 disabled:text-ink-faint disabled:shadow-none"><ArrowUpIcon className="h-5 w-5" /></button>
             )}
           </div>
         </div>
       </form>
-      {uploadNotice && <p className="mx-auto mt-2 max-w-3xl text-xs text-emerald-600">{uploadNotice}</p>}
       {/* <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-ink-faint">
         {t('chat.footer')}
       </p> */}

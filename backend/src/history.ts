@@ -79,7 +79,7 @@ export class MysqlChatHistory extends BaseListChatMessageHistory {
   /** 还原该会话的全部消息（顺序 = 写入顺序） */
   async getMessages(): Promise<BaseMessage[]> {
     const rows = await getMessagesBySession(this.sessionId);
-    return rows.map(rowToMessage);
+    return repairToolCallHistory(rows.map(rowToMessage));
   }
 
   /** 写入一条消息（HumanMessage / AIMessage(含 tool_calls) / ToolMessage / SystemMessage） */
@@ -98,6 +98,52 @@ export class MysqlChatHistory extends BaseListChatMessageHistory {
   async clear(): Promise<void> {
     await deleteMessagesBySession(this.sessionId);
   }
+}
+
+/**
+ * A run can be interrupted after an AI tool call is persisted but before every
+ * ToolMessage is written. Rebuild that transcript with explicit interrupted
+ * results so OpenAI-compatible APIs never receive an invalid tool-call chain.
+ */
+function repairToolCallHistory(messages: BaseMessage[]): BaseMessage[] {
+  const repaired: BaseMessage[] = [];
+  for (let index = 0; index < messages.length; index += 1) {
+    const current = messages[index];
+    if (current instanceof ToolMessage) continue; // Ignore orphaned tool results.
+    if (!(current instanceof AIMessage) || !current.tool_calls?.length) {
+      repaired.push(current);
+      continue;
+    }
+
+    const originalCalls = current.tool_calls;
+    const calls = originalCalls.map((call, callIndex) => ({
+      ...call,
+      id: call.id || `recovered-history-${index}-${callIndex}`,
+    }));
+    const assistantCall = calls.every((call, callIndex) => call.id === originalCalls[callIndex]?.id)
+      ? current
+      : new AIMessage({ content: current.content, tool_calls: calls });
+    repaired.push(assistantCall);
+    const expected = new Map(calls.map((call) => [call.id, call]));
+    const results = new Map<string, ToolMessage>();
+    let nextIndex = index + 1;
+    while (nextIndex < messages.length && messages[nextIndex] instanceof ToolMessage) {
+      const result = messages[nextIndex] as ToolMessage;
+      if (expected.has(result.tool_call_id) && !results.has(result.tool_call_id)) {
+        results.set(result.tool_call_id, result);
+      }
+      nextIndex += 1;
+    }
+
+    for (const call of calls) {
+      repaired.push(results.get(call.id) ?? new ToolMessage({
+        content: '此工具调用在之前的运行中被中断，没有执行结果。请先重新检查项目当前状态，再决定是否重试。',
+        tool_call_id: call.id,
+      }));
+    }
+    index = nextIndex - 1;
+  }
+  return repaired;
 }
 
 // ============ 序列化 / 反序列化 ============
